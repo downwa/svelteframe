@@ -170,6 +170,35 @@ export async function sendTemplatedEmail<
     return { success: false, error: `Invalid email format: ${recipient}` };
   }
 
+  // Console delivery: when no provider is configured (or console mode was
+  // chosen in setup, or outgoing email is disabled), print the verification
+  // link to the server console instead of silently dropping it. This keeps
+  // first-run registration working with zero third-party accounts.
+  const consoleMode =
+    env.SVELTEFRAME_EMAIL_MODE === 'console' ||
+    !isEmailConfigured() ||
+    env.ENABLE_OUTGOING_EMAILS !== 'true';
+  if (consoleMode) {
+    console.log('\n================================================================');
+    console.log(' svelteframe VERIFICATION LINK (console delivery)');
+    console.log('================================================================');
+    console.log(` To:      ${recipient}`);
+    console.log(` Subject: ${subject}`);
+    const linkMatch = (text || body || '').match(/https?:\/\/[^\s"'<]+/);
+    if (linkMatch) console.log(` Link:    ${linkMatch[0]}`);
+    console.log(' No email provider is active; share this link with the user');
+    console.log(' or configure email in Setup -> Email Delivery Method.');
+    console.log('================================================================\n');
+    await logEmail({
+      timestamp: new Date().toISOString(),
+      recipient,
+      subject,
+      status: 'console',
+      environment: process.env.NODE_ENV || 'development'
+    });
+    return { success: true, status: 'console', delivery: 'console' };
+  }
+
   const isEnabled = env.ENABLE_OUTGOING_EMAILS === 'true';
   let targetEmail = recipient;
   let status = isEnabled ? 'sent' : 'skipped';
@@ -287,6 +316,15 @@ async function logEmail(entry: any) {
  * @param verifyUrl The unique verification URL they need to click.
  * @param toEmail Optional override for the recipient email address.
  */
+export function isEmailConfigured(): boolean {
+  return Boolean(
+    (env.MSGRAPH_TENID && env.MSGRAPH_APPID && env.MSGRAPH_SECRET && env.MAIL_USER) ||
+    env.BREVO_API_KEY ||
+    env.BREVO_SMTP_KEY ||
+    env.MAIL_SERVER
+  );
+}
+
 export async function sendVerificationEmail(user: User, verifyUrl: string, toEmail?: string) {
   return sendTemplatedEmail(
     user,

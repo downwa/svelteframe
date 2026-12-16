@@ -118,6 +118,7 @@
 					key: 'PUBLIC_TURNSTILE_SITE_KEY',
 					label: 'Turnstile Site Key',
 					type: 'text',
+					hint: 'Leave both Turnstile fields blank to disable bot protection (honeypot + rate limiting still apply). Recommended for public sites.',
 					action: { label: 'How to setup?', id: 'turnstile-walkthrough' }
 				},
 				{ key: 'TURNSTILE_SECRET_KEY', label: 'Turnstile Secret', type: 'password' },
@@ -196,11 +197,21 @@
 		if (isLocalAuth && !isConfigured) {
 			showStatus('Authentication successful.', 5000);
 		}
+		// Prefill passkey origin/RPID from the address this wizard was
+		// actually reached at, so a fresh install works on any host/port.
+		if (!data.env?.ORIGIN) config.ORIGIN = window.location.origin;
+		if (!data.env?.RPID) config.RPID = window.location.hostname;
+		if (!data.env?.ORIGINPORT)
+			config.ORIGINPORT =
+				window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+		if (!data.env?.PUBLIC_SITE_URL) config.PUBLIC_SITE_URL = window.location.origin;
 	});
 	let isLoading = false;
 
-	let emailMethod: 'smtp' | 'brevo' | 'msgraph' =
-		data.env?.MSGRAPH_SECRET || data.env?.MSGRAPH_TENID
+	let emailMethod: 'smtp' | 'brevo' | 'msgraph' | 'console' =
+		data.env?.SVELTEFRAME_EMAIL_MODE === 'console'
+			? 'console'
+			: data.env?.MSGRAPH_SECRET || data.env?.MSGRAPH_TENID
 			? 'msgraph'
 			: data.env?.MAIL_SERVER && data.env?.MAIL_SERVER !== 'smtp.office365.com'
 				? 'smtp'
@@ -227,6 +238,7 @@
 		EMAIL_FROM_NAME: data.env?.EMAIL_FROM_NAME || '',
 		BREVO_API_KEY: data.env?.BREVO_API_KEY || '',
 		BREVO_SMTP_KEY: data.env?.BREVO_SMTP_KEY || '',
+		SVELTEFRAME_EMAIL_MODE: data.env?.SVELTEFRAME_EMAIL_MODE || '',
 
 		// Keys/APIs
 		PUBLIC_CKEDITOR_LICENSE_KEY: data.env?.PUBLIC_CKEDITOR_LICENSE_KEY || 'GPL',
@@ -311,7 +323,58 @@
 		return false;
 	}
 
+	let adminPasskeyUrl = '';
+
+	function validateSetup(): string | null {
+		if (!config.ADMINUSER || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.ADMINUSER.trim())) {
+			step = 2;
+			return 'Admin Email must be a valid email address.';
+		}
+		const tsSite = config.PUBLIC_TURNSTILE_SITE_KEY.trim();
+		const tsSecret = config.TURNSTILE_SECRET_KEY.trim();
+		if (Boolean(tsSite) !== Boolean(tsSecret)) {
+			step = sections.findIndex((s) => s.id === 'security') + 2;
+			return 'Turnstile needs both the Site Key and the Secret Key — or leave both blank to disable bot protection.';
+		}
+		const providerChosen = Boolean(
+			(config.MAIL_SERVER && config.MAIL_USER && config.MAIL_PASS) ||
+				config.BREVO_API_KEY ||
+				config.BREVO_SMTP_KEY ||
+				(config.MSGRAPH_TENID && config.MSGRAPH_APPID && config.MSGRAPH_SECRET)
+		);
+		if (!providerChosen && emailMethod !== 'console') {
+			step = sections.findIndex((s) => s.id === 'mail_delivery') + 2;
+			return 'Choose an email delivery method, or select "No email provider" so verification links print to the server console.';
+		}
+		return null;
+	}
+
+	async function sendTestEmail() {
+		isLoading = true;
+		const formData = new FormData();
+		formData.append('action', 'test-email');
+		formData.append('SVELTEFRAME_EMAIL_MODE', emailMethod === 'console' ? 'console' : '');
+		for (const [key, value] of Object.entries(config)) {
+			formData.append(key, value);
+		}
+		try {
+			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
+			const result = await res.json();
+			status = result.message || (res.ok ? 'Test email sent.' : 'Test email failed.');
+		} catch (e) {
+			status = 'Error connecting to server while sending the test email.';
+		} finally {
+			isLoading = false;
+		}
+	}
+
 	async function handleSave() {
+		const validationError = validateSetup();
+		if (validationError) {
+			status = validationError;
+			return;
+		}
+		config.SVELTEFRAME_EMAIL_MODE = emailMethod === 'console' ? 'console' : '';
 		isLoading = true;
 		const formData = new FormData();
 		formData.append('action', 'save');
@@ -323,8 +386,9 @@
 			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
 			const result = await res.json();
 			if (res.ok) {
-				showStatus('Configuration saved! Server is updating...', 0);
-				const targetUrl = result.verifyUrl || '/svelteframe/portal';
+				showStatus('Configuration saved! Taking you to create your admin passkey...', 0);
+				adminPasskeyUrl = result.passkeyUrl || '';
+				const targetUrl = result.passkeyUrl || result.verifyUrl || '/svelteframe/portal';
 				await new Promise((r) => setTimeout(r, 3000));
 				// Wait for server restart
 				status = 'Waiting for server restart...';
@@ -691,6 +755,35 @@
 								</div>
 							{/if}
 						</div>
+
+						<!-- No email provider (console links) -->
+						<div class="delivery-panel console-panel" class:open={emailMethod === 'console'}>
+							<button
+								type="button"
+								class="delivery-toggle"
+								on:click={() => (emailMethod = 'console')}
+							>
+								<span class="dtoggle-icon">{emailMethod === 'console' ? '▼' : '▶'}</span>
+								<span class="dtoggle-title">No email provider</span>
+								<span class="dtoggle-desc">Verification links print to the server console</span>
+							</button>
+							{#if emailMethod === 'console'}
+								<div class="delivery-fields">
+									<p class="hint">
+										Choose this for a first run or local evaluation: account verification links
+										are printed to the server console instead of emailed. You can add a real
+										provider later by re-running setup.
+									</p>
+								</div>
+							{/if}
+						</div>
+					</div>
+
+					<div class="test-email-row">
+						<button type="button" class="secondary" on:click={sendTestEmail} disabled={isLoading}>
+							{isLoading ? 'Sending...' : 'Send test email'}
+						</button>
+						<span class="hint">Sends a test message to the Admin Email using the settings above.</span>
 					</div>
 				{:else}
 					<div class="form-grid">
@@ -784,11 +877,20 @@
 				</p>
 
 				<div class="next-steps">
+					{#if adminPasskeyUrl}
+						<a href={adminPasskeyUrl} class="card">
+							<span class="icon">🔑</span>
+							<div class="card-text">
+								<h3>Create Your Admin Passkey</h3>
+								<p>Finish setting up your admin account, then sign in to the portal.</p>
+							</div>
+						</a>
+					{/if}
 					<a href="/svelteframe/portal" class="card">
 						<span class="icon">🚀</span>
 						<div class="card-text">
 							<h3>Go to Portal</h3>
-							<p>Access the management interface.</p>
+							<p>{adminPasskeyUrl ? 'Available after you create your passkey.' : 'Access the management interface.'}</p>
 						</div>
 					</a>
 					<button class="card" on:click={() => (step = 2)}>

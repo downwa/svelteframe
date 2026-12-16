@@ -9,7 +9,7 @@ import {
 } from '$routes/svelteframe/lib/server/auth';
 import { debugLog } from '$routes/svelteframe/lib/debug';
 import type { PageServerLoad, Actions } from './$types';
-import { env } from '$env/dynamic/private';
+import { verifyTurnstileToken, turnstileMisconfigured } from '$routes/svelteframe/lib/server/turnstile';
 
 const TOKEN_EXPIRATION_MS = 120 * 60 * 60 * 1000; // 120 hours
 
@@ -47,21 +47,8 @@ export const load: PageServerLoad = async ({ url }) => {
   };
 };
 
-async function verifyTurnstile(token: string | null) {
-  if (!token) return false;
-  const form = new URLSearchParams();
-  form.set('secret', env.TURNSTILE_SECRET_KEY || '');
-  form.set('response', token);
-
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body: form
-  });
-
-  if (!res.ok) return false;
-  const data = (await res.json()) as { success: boolean };
-  return data.success;
-}
+// Turnstile verification lives in lib/server/turnstile.ts; it is skipped
+// when no keys are configured (see that file for the exact rules).
 
 export const actions: Actions = {
   default: async ({ request, url, cookies }) => {
@@ -73,8 +60,11 @@ export const actions: Actions = {
       return fail(400, { error: 'Token is missing.' });
     }
 
-    // Verify Turnstile
-    const isHuman = await verifyTurnstile(turnstileToken);
+    // Verify Turnstile (skipped when unconfigured)
+    if (turnstileMisconfigured()) {
+      return fail(500, { error: 'Bot protection is misconfigured on this server (Turnstile needs both keys, or neither). Please contact the administrator.' });
+    }
+    const isHuman = await verifyTurnstileToken(turnstileToken);
     if (!isHuman) {
       return fail(400, { error: 'Human verification failed. Please try the checkbox again.' });
     }

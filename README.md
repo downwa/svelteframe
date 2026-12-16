@@ -30,15 +30,31 @@ below use Bun).
 
 ```sh
 bun install
-cp .env.example .env   # then edit .env
 bun run dev
 ```
 
-On first run, SvelteFrame opens the setup wizard at
-`/svelteframe/setup`. It writes your configuration, creates the admin
-account named by `ADMINUSER`, and drops a `.svelteframe-configured`
-flag. After setup, sign in at `/svelteframe/auth/login` and open the
-portal at `/svelteframe/portal` or the editor at `/svelteframe`.
+No `.env` editing is needed for a first run. SvelteFrame opens the setup
+wizard at `/svelteframe/setup` (it generates a `0-SvelteFrame-Admin.confirm`
+file in the project root; upload it to prove you run the server). The
+wizard writes your configuration, creates and verifies the admin account,
+and takes you straight to creating your admin passkey — then sign in at
+`/svelteframe/auth/login` and open the portal at `/svelteframe/portal`
+or the editor at `/svelteframe`.
+
+Two integrations are optional until you configure them, so a first run
+needs no third-party accounts:
+
+- **Bot protection (Cloudflare Turnstile)** — leave both keys blank to
+  run without it (registration still gets honeypot + rate-limit
+  protection). Add both keys in Setup → Security & Licensing before
+  going public; `SVELTEFRAME_REQUIRE_TURNSTILE=1` fails closed if keys
+  go missing.
+- **Email** — choose SMTP, Brevo, or Microsoft Graph in Setup → Email
+  Delivery Method (with a test-send button), or pick "No email
+  provider" and verification links print to the server console.
+
+The portal shows a setup-health banner to admins while either is
+unconfigured.
 
 Runtime state (users, sessions, keys, uploads, logs) is stored as JSON
 files under `data/` — back that directory up, and never commit it.

@@ -131,6 +131,9 @@
 	});
 
 	let turnstileLoading = $state(false);
+	// Bot protection is optional until configured (see lib/server/turnstile.ts).
+	const turnstileEnabled = Boolean(env.PUBLIC_TURNSTILE_SITE_KEY);
+	const formRenderedAt = Date.now();
 
 	onDestroy(() => {
 		if (widgetId && (window as any).turnstile) {
@@ -144,6 +147,7 @@
 	});
 
 	function renderTurnstile(): Promise<boolean> {
+		if (!turnstileEnabled) return Promise.resolve(true);
 		if (typeof window === 'undefined' || isVerifiedFlow) return Promise.resolve(true);
 
 		return new Promise((resolve) => {
@@ -206,13 +210,13 @@
 				return;
 			}
 
-			// Check Turnstile Token
+			// Check Turnstile Token (only when bot protection is configured)
 			let turnstileInput = formElement.querySelector(
 				'[name="cf-turnstile-response"]'
 			) as HTMLInputElement;
 			let turnstileToken = turnstileInput?.value;
 
-			if (!turnstileToken) {
+			if (turnstileEnabled && !turnstileToken) {
 				debugLog('Turnstile token missing, attempting re-render/wait...');
 				turnstileLoading = true;
 				errorMsg = 'Waiting for verification widget...';
@@ -243,15 +247,26 @@
 
 			try {
 				debugLog('Step 0: Initiating registration for', username);
+				const honeypot =
+					(formElement.querySelector('[name="company_website"]') as HTMLInputElement)?.value ||
+					'';
 				const res = await fetch(`/svelteframe/auth/register/initiate`, {
 					method: 'POST',
-					body: JSON.stringify({ username, turnstileToken })
+					body: JSON.stringify({
+						username,
+						turnstileToken,
+						company_website: honeypot,
+						formRenderedAt
+					})
 				});
 				const data = await res.json();
 				if (!res.ok) throw new Error(data.message || 'Failed to initiate registration.');
 
 				emailSent = true;
-				successMsg = `Verification email sent to ${username}. Please check your inbox.`;
+				successMsg =
+					data.delivery === 'console'
+						? 'No email provider is configured on this server, so your verification link was printed to the server console. If this is your server, open the link from the console; otherwise ask the administrator for it.'
+						: `Verification email sent to ${username}. Please check your inbox.`;
 				if (browser) {
 					sessionStorage.setItem('pendingEmail', username);
 				}
@@ -459,6 +474,17 @@
 			{/if}
 
 			{#if !isVerifiedFlow}
+				<input
+					type="text"
+					name="company_website"
+					class="hp-field"
+					tabindex="-1"
+					autocomplete="off"
+					aria-hidden="true"
+				/>
+			{/if}
+
+			{#if !isVerifiedFlow && turnstileEnabled}
 				<div class="turnstile-container">
 					<div
 						class="cf-turnstile"
@@ -585,6 +611,14 @@
 	a:hover {
 		text-decoration: underline;
 	}
+	.hp-field {
+		position: absolute;
+		left: -9999px;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+	}
+
 	.turnstile-container {
 		display: flex;
 		justify-content: center;

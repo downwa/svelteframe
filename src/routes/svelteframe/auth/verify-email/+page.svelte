@@ -12,8 +12,10 @@
 	let isSubmitting = $state(false);
 	let turnstileError = $state(false);
 	let widgetId = $state<string | null>(null);
+	const turnstileEnabled = Boolean(env?.PUBLIC_TURNSTILE_SITE_KEY);
 
 	function renderTurnstileWidget() {
+		if (!turnstileEnabled) return true;
 		const container = document.getElementById('turnstile-container');
 		const turnstile = (window as any).turnstile;
 
@@ -110,7 +112,7 @@
 			{/if}
 		</p>
 
-		{#if turnstileError}
+		{#if turnstileError && turnstileEnabled}
 			<div class="error-msg">Cloudflare verification failed to load. Reloading page...</div>
 		{/if}
 
@@ -142,9 +144,15 @@
 			<input type="hidden" name="token" value={data.token} />
 			<input type="hidden" name="turnstileToken" value={turnstileToken} />
 
-			<div id="turnstile-container" class="turnstile-wrapper"></div>
+			{#if turnstileEnabled}
+				<div id="turnstile-container" class="turnstile-wrapper"></div>
+			{/if}
 
-			<button type="submit" class="verify-btn" disabled={!turnstileToken || isSubmitting}>
+			<button
+				type="submit"
+				class="verify-btn"
+				disabled={(turnstileEnabled && !turnstileToken) || isSubmitting}
+			>
 				{#if isSubmitting}
 					Verifying...
 				{:else}

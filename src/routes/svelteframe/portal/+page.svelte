@@ -1043,6 +1043,20 @@
 <HeroStatic slides={heroSlidesData} staticHeadingText={heroTitlePrefix} />
 
 <div class="portal-container">
+	{#if data.canAccessEditor && (!data.turnstileConfigured || !data.emailConfigured)}
+		<div class="setup-health-banner" role="status">
+			<strong>Setup health:</strong>
+			{#if !data.turnstileConfigured}
+				Bot protection (Cloudflare Turnstile) is not configured — registration is protected by
+				honeypot + rate limiting only. Add Turnstile keys in
+				<a href="/svelteframe/setup">Setup → Security &amp; Licensing</a>.
+			{/if}
+			{#if !data.emailConfigured}
+				No email provider is configured — verification links print to the server console. Add one
+				in <a href="/svelteframe/setup">Setup → Email Delivery Method</a>.
+			{/if}
+		</div>
+	{/if}
 	<div class="portal-header">
 		<div class="user-welcome">
 			Welcome, <strong>{currentUser.fullName || currentUser.displayName}</strong>
@@ -1364,6 +1378,16 @@
 		border-color: #dc3545;
 		background-color: #f8d7da;
 		color: #721c24;
+	}
+
+	.setup-health-banner {
+		background: #fff7e6;
+		border: 1px solid #e6a817;
+		color: #6b4e00;
+		border-radius: 10px;
+		padding: 12px 16px;
+		margin: 12px 16px 0;
+		line-height: 1.5;
 	}
 
 	.portal-container {

@@ -28,9 +28,22 @@ const CONFIG_FLAG_FILE = '.svelteframe-configured';
  * This is now separate from general startup logic so it can be called 
  * manually if setup was JUST completed.
  */
-export async function createAdminUser(): Promise<string | null> {
+export interface AdminBootstrapResult {
+  verifyUrl: string | null;
+  passkeyUrl: string | null;
+  registrationToken: string | null;
+  username: string;
+}
+
+export async function createAdminUser(
+  opts: { verifiedViaSetup?: boolean; adminUsername?: string; baseUrl?: string } = {}
+): Promise<AdminBootstrapResult> {
   debugLog('SvelteFrame: Ensuring Admin User exists...');
-  const adminUsername = env.ADMINUSER || 'admin';
+  // Explicit overrides win over env: during setup save the .env file has
+  // not been reloaded yet, so env still holds pre-setup values.
+  const adminUsername = opts.adminUsername || env.ADMINUSER || 'admin';
+  const fallbackPort = env.ORIGINPORT || '5173';
+  const baseUrl = opts.baseUrl || env.ORIGIN || `http://localhost:${fallbackPort}`;
 
   try {
     let user = await getUserByUsername(adminUsername);
@@ -56,14 +69,30 @@ export async function createAdminUser(): Promise<string | null> {
       await saveUser(user);
     }
 
+    // Setup-wizard bootstrap: the operator already proved server possession
+    // by uploading the .confirm file, so mark the admin verified and hand
+    // back a direct passkey-registration link. No email round-trip needed.
+    if (opts.verifiedViaSetup) {
+      if (!user.verified) {
+        user.verified = true;
+        user.status = 'Verified';
+        user.tokenConsumedTimestamp = Date.now();
+      }
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      user.registrationSessionToken = sessionToken;
+      user.registrationSessionTimestamp = Date.now();
+      await saveUser(user);
+      const passkeyUrl = `${baseUrl}/svelteframe/auth/register?username=${encodeURIComponent(adminUsername)}&verified=true`;
+      debugLog('SvelteFrame: Admin verified via setup; passkey registration ready.');
+      return { verifyUrl: null, passkeyUrl, registrationToken: sessionToken, username: adminUsername };
+    }
+
     if (!user.verified) {
       const token = crypto.randomBytes(32).toString('hex');
       user.verificationToken = token;
       user.tokenTimestamp = Date.now();
       await saveUser(user);
 
-      const fallbackPort = env.ORIGINPORT || '5173';
-      const baseUrl = env.ORIGIN || `http://localhost:${fallbackPort}`;
       const verifyUrl = `${baseUrl}/svelteframe/auth/verify-email?token=${token}`;
 
       console.log('\n================================================================');
@@ -89,12 +118,12 @@ export async function createAdminUser(): Promise<string | null> {
           console.error('SvelteFrame: Failed to send verification email:', emailErr);
         }
       }
-      return verifyUrl;
+      return { verifyUrl, passkeyUrl: null, registrationToken: null, username: adminUsername };
     }
-    return null;
+    return { verifyUrl: null, passkeyUrl: null, registrationToken: null, username: adminUsername };
   } catch (e) {
     console.error('SvelteFrame: Error during admin user creation:', e);
-    return null;
+    return { verifyUrl: null, passkeyUrl: null, registrationToken: null, username: adminUsername };
   }
 }
 

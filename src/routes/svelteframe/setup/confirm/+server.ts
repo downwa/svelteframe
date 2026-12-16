@@ -5,6 +5,9 @@ import crypto from 'node:crypto'; // Use Node.js crypto
 import { mergeFile } from '../merge-helper';
 import { createAdminUser } from '$routes/svelteframe/lib/server/startup';
 import { writeFileAtomicSync } from '$routes/svelteframe/lib/server/file-utils';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const nodemailer = require('nodemailer');
 
 const CONFIRMATION_FILE = '0-SvelteFrame-Admin.confirm';
 
@@ -57,7 +60,70 @@ function addValuesToEnv(vars: Record<string, string>) {
   writeFileAtomicSync(envPath, env, 'utf-8');
 }
 
-export const POST: RequestHandler = async ({ request, cookies }) => {
+async function sendTestEmail(vars: Record<string, string>): Promise<{ ok: boolean; message: string }> {
+  const to = (vars.ADMINUSER || '').trim();
+  if (!to) return { ok: false, message: 'Set the Admin Email first; the test message is sent there.' };
+  const fromAddress = vars.EMAIL_FROM_ADDRESS || vars.MAIL_USER || 'no-reply@example.com';
+  const fromName = vars.EMAIL_FROM_NAME || 'SvelteFrame';
+  const subject = 'SvelteFrame test email';
+  const text = 'This is a test message from the SvelteFrame setup wizard. Email delivery is working.';
+
+  try {
+    if (vars.MSGRAPH_TENID && vars.MSGRAPH_APPID && vars.MSGRAPH_SECRET) {
+      const tokenRes = await fetch(`https://login.microsoftonline.com/${vars.MSGRAPH_TENID}/oauth2/v2.0/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: vars.MSGRAPH_APPID,
+          client_secret: vars.MSGRAPH_SECRET,
+          scope: 'https://graph.microsoft.com/.default',
+          grant_type: 'client_credentials'
+        })
+      });
+      const tokenData: any = await tokenRes.json();
+      if (!tokenRes.ok || !tokenData.access_token) {
+        return { ok: false, message: `Microsoft Graph token request failed: ${tokenData.error_description || tokenRes.status}` };
+      }
+      const sender = vars.MAIL_USER || fromAddress;
+      const sendRes = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: {
+            subject,
+            body: { contentType: 'Text', content: text },
+            toRecipients: [{ emailAddress: { address: to } }]
+          },
+          saveToSentItems: false
+        })
+      });
+      if (!sendRes.ok) {
+        const detail = await sendRes.text().catch(() => '');
+        return { ok: false, message: `Microsoft Graph sendMail failed (${sendRes.status}): ${detail.slice(0, 200)}` };
+      }
+      return { ok: true, message: `Test email sent to ${to} via Microsoft Graph.` };
+    }
+
+    const isBrevo = Boolean(vars.BREVO_SMTP_KEY);
+    const host = isBrevo ? 'smtp-relay.brevo.com' : vars.MAIL_SERVER;
+    if (!host) return { ok: false, message: 'No SMTP server or Brevo SMTP key configured yet.' };
+    const transporter = nodemailer.createTransport({
+      host,
+      port: parseInt(vars.MAIL_PORT || '587'),
+      secure: parseInt(vars.MAIL_PORT || '587') === 465,
+      auth: {
+        user: isBrevo ? (vars.MAIL_USER || 'brevo') : vars.MAIL_USER,
+        pass: isBrevo ? vars.BREVO_SMTP_KEY : vars.MAIL_PASS
+      }
+    });
+    await transporter.sendMail({ from: `"${fromName}" <${fromAddress}>`, to, subject, text });
+    return { ok: true, message: `Test email sent to ${to} via ${isBrevo ? 'Brevo SMTP' : 'SMTP'}.` };
+  } catch (e: any) {
+    return { ok: false, message: `Test email failed: ${e.message}` };
+  }
+}
+
+export const POST: RequestHandler = async ({ request, cookies, url }) => {
   console.log('[Setup API] Received POST request');
   const data = await request.formData();
   const action = data.get('action')?.toString() || 'legacy';
@@ -123,6 +189,18 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
     return json({ message: 'Session expired or unauthorized' }, { status: 401 });
   }
 
+  if (action === 'test-email') {
+    const vars: Record<string, string> = {};
+    for (const [key, value] of data.entries()) {
+      if (typeof value === 'string') vars[key] = value.trim();
+    }
+    if (vars.SVELTEFRAME_EMAIL_MODE === 'console') {
+      return json({ success: true, message: 'Console mode selected: verification links will print to the server console. No test email needed.' });
+    }
+    const result = await sendTestEmail(vars);
+    return json({ success: result.ok, message: result.message }, { status: result.ok ? 200 : 400 });
+  }
+
   if (action === 'save' || action === 'legacy') {
     // Final cleanup of confirmation file if it exists
     const confirmationPath = path.resolve(CONFIRMATION_FILE);
@@ -155,7 +233,10 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       'PUBLIC_SITE_URL',
       'PUBLIC_SITE_NAME',
       'EMAIL_FROM_NAME',
-      'PUBLIC_APP_NAME'
+      'PUBLIC_APP_NAME',
+      'SVELTEFRAME_EMAIL_MODE',
+      'ENABLE_OUTGOING_EMAILS',
+      'SVELTEFRAME_REQUIRE_TURNSTILE'
     ];
 
     for (const key of keys) {
@@ -165,12 +246,70 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
       }
     }
 
+    // --- Validation (mirrors the wizard's client-side checks) ---
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const adminUser = (varsToAdd.ADMINUSER || '').trim();
+    if (!adminUser || !emailRe.test(adminUser)) {
+      return json({ message: 'Admin Email must be a valid email address.' }, { status: 400 });
+    }
+    const tsSite = (varsToAdd.PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+    const tsSecret = (varsToAdd.TURNSTILE_SECRET_KEY || '').trim();
+    if (Boolean(tsSite) !== Boolean(tsSecret)) {
+      return json({ message: 'Turnstile needs both the Site Key and the Secret Key — or leave both blank to disable bot protection.' }, { status: 400 });
+    }
+    const providerChosen = Boolean(
+      (varsToAdd.MAIL_SERVER && varsToAdd.MAIL_USER && varsToAdd.MAIL_PASS) ||
+      varsToAdd.BREVO_API_KEY ||
+      varsToAdd.BREVO_SMTP_KEY ||
+      (varsToAdd.MSGRAPH_TENID && varsToAdd.MSGRAPH_APPID && varsToAdd.MSGRAPH_SECRET)
+    );
+    const consoleEmail = varsToAdd.SVELTEFRAME_EMAIL_MODE === 'console';
+    if (!providerChosen && !consoleEmail) {
+      return json({ message: 'Choose an email delivery method, or select "No email provider" so verification links print to the server console.' }, { status: 400 });
+    }
+    varsToAdd.ENABLE_OUTGOING_EMAILS = providerChosen ? 'true' : 'false';
+
+    // Derive passkey origin/RPID from the actual request when left blank,
+    // so a fresh install works on whatever host/port it is reached at.
+    if (!varsToAdd.ORIGIN) varsToAdd.ORIGIN = url.origin;
+    if (!varsToAdd.RPID) varsToAdd.RPID = url.hostname;
+    if (!varsToAdd.ORIGINPORT) varsToAdd.ORIGINPORT = url.port || (url.protocol === 'https:' ? '443' : '80');
+    if (!varsToAdd.PUBLIC_SITE_URL) varsToAdd.PUBLIC_SITE_URL = url.origin;
+
     // NEW: Create flag file FIRST to ensure it exists before server restart
     fs.writeFileSync('.svelteframe-configured', 'true');
     console.log('[Setup API] Config flag written.');
 
-    // Create admin first
-    const verifyUrl = await createAdminUser();
+    // Apply values to the live process first so admin creation below uses
+    // the just-entered settings (the .env file write itself is deferred
+    // so the dev-server restart it triggers cannot break this response).
+    for (const [key, value] of Object.entries(varsToAdd)) {
+      process.env[key] = value;
+    }
+
+    // The setup session already proved server possession via the .confirm
+    // file, so the bootstrap admin is verified immediately and goes
+    // straight to passkey creation.
+    const admin = await createAdminUser({
+      verifiedViaSetup: true,
+      adminUsername: adminUser,
+      baseUrl: varsToAdd.ORIGIN
+    });
+
+    if (admin.registrationToken) {
+      const ticketPayload = JSON.stringify({
+        username: admin.username,
+        token: admin.registrationToken,
+        email: admin.username
+      });
+      cookies.set('registration-ticket', ticketPayload, {
+        path: '/',
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 60 * 15
+      });
+    }
 
     // Schedule .env write for AFTER returning the response, to avoid breaking the client connection
     setTimeout(() => {
@@ -180,8 +319,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 
     return json({
       success: true,
-      message: 'Configuration saved and admin creation initiated.',
-      verifyUrl
+      message: 'Configuration saved. Create your admin passkey to finish.',
+      passkeyUrl: admin.passkeyUrl,
+      verifyUrl: admin.verifyUrl
     });
   }
 

@@ -186,3 +186,23 @@ build/preview. Set `SVELTEFRAME_EDITOR_ATTRS=1` or `=0` to override.
 Note: `data-sp-component` attributes written directly in component markup
 are separate — they are source-level markers used by click-to-edit helpers,
 not preprocessor output.
+
+## First-run (OOBE) behavior
+
+- The setup wizard's save step proves server possession via the
+  `0-SvelteFrame-Admin.confirm` upload, so the bootstrap admin is marked
+  verified immediately and redirected to passkey creation with a
+  registration ticket. No email round-trip is needed for the first admin.
+- Turnstile is optional until configured (`lib/server/turnstile.ts`):
+  both keys blank skips verification everywhere (register, verify-email);
+  exactly one key set fails closed as misconfigured;
+  `SVELTEFRAME_REQUIRE_TURNSTILE=1` fails closed when keys are absent.
+  Registration always applies a honeypot field, a minimum fill time, and
+  per-IP/per-username rate limits.
+- Email falls back to console delivery when no provider is configured,
+  when `SVELTEFRAME_EMAIL_MODE=console`, or when
+  `ENABLE_OUTGOING_EMAILS` is not `true`: verification links print to the
+  server console and the register page says so. Setup validates the
+  Turnstile pair (both or neither) and requires an email provider or an
+  explicit console-mode choice; `ORIGIN`/`RPID` derive from the request
+  origin when left blank.

@@ -13,6 +13,13 @@
 	function ensureTurnstileLoaded(maxWait = 6000) {
 		if (typeof window === 'undefined') return;
 
+		// Bot protection is optional until configured: with no site key,
+		// pages proceed without the widget (server skips verification too).
+		if (!env?.PUBLIC_TURNSTILE_SITE_KEY) {
+			window.dispatchEvent(new CustomEvent('turnstile:ready'));
+			return;
+		}
+
 		// If already initialized, do nothing
 		if ((window as any).turnstile) return;
 

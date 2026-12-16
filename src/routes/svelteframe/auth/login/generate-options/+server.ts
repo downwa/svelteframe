@@ -19,6 +19,25 @@ export async function POST({ request, cookies }) {
 
   const user = await getUserByUsername(username);
 
+  if (user && !user.verified) {
+    const isAdmin = username === (env.ADMINUSER || 'admin');
+    return json(
+      {
+        error: isAdmin
+          ? 'This admin account has not finished setup verification. Open the setup wizard, or use the verification link printed in the server console.'
+          : 'This account has not completed email verification yet. Use the verification link from your email, or ask the administrator for a new one.'
+      },
+      { status: 403 },
+    );
+  }
+
+  if (user && user.credentials.length === 0) {
+    return json(
+      { error: 'This account is verified but has no passkey yet. Create one from the registration page.' },
+      { status: 404 },
+    );
+  }
+
   if (!user || user.credentials.length === 0) {
     return json(
       { error: 'User not found or has no registered credentials.  Check your email for an account invitation.' },

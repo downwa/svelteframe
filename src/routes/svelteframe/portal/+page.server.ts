@@ -4,6 +4,8 @@ import type { PageServerLoad, Actions } from './$types';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
 import { debugWarn } from '$routes/svelteframe/lib/debug';
 import { getUserByUsername, saveUser } from '$routes/svelteframe/lib/server/auth';
+import { turnstileConfigured } from '$routes/svelteframe/lib/server/turnstile';
+import { isEmailConfigured } from '$routes/svelteframe/lib/server/email';
 
 
 
@@ -31,6 +33,8 @@ export const load: PageServerLoad = async ({ locals, fetch, depends }) => {
   const canReadSharedFiles = await checkAccess(user, '', 'R');
 
   return {
+    turnstileConfigured: turnstileConfigured(),
+    emailConfigured: isEmailConfigured(),
     displayName: user.displayName,
     canAccessEditor,
     canAccessUserAdmin,
