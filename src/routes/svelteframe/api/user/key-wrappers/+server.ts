@@ -7,6 +7,7 @@ import {
     getKeyWrappers,
     saveKeyWrapper,
     deleteKeyWrapper,
+    clearSecureWrappers,
 } from '$routes/svelteframe/lib/server/key-wrappers';
 
 /**
@@ -97,7 +98,13 @@ export const DELETE: RequestHandler = async ({ cookies, request }) => {
     }
 
     try {
-        const { wrapperId } = await request.json();
+        const { wrapperId, clearAllSecure } = await request.json();
+
+        if (clearAllSecure) {
+            console.log(`[API:key-wrappers] Clearing all secure wrappers for user: ${session.username}`);
+            await clearSecureWrappers(session.username);
+            return json({ success: true });
+        }
 
         if (!wrapperId) {
             return json({ error: 'Wrapper ID required' }, { status: 400 });

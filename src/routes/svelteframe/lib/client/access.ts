@@ -24,13 +24,15 @@ export function normalizePath(p: string): string {
 export function hasPermission(
     user: User,
     targetPath: string,
-    requiredPermission: 'R' | 'W'
+    requiredPermission: 'R' | 'E' | 'W' | 'A'
 ): boolean {
     //console.log('checking permission for', targetPath);
     if (!user?.acl) return false;
     const normalizedTargetPath = normalizePath(targetPath);
     let hasRead = false;
+    let hasEditor = false;
     let hasWrite = false;
+    let hasAdmin = false;
 
     for (const acl of user.acl) {
         if (acl.permission !== 'D') continue;
@@ -52,12 +54,27 @@ export function hasPermission(
             if (normalizedTargetPath === normalizedAclPath) match = true;
         }
         if (match) {
-            if (acl.permission === 'W') hasWrite = true;
-            if (acl.permission === 'R') hasRead = true;
+            if (acl.permission === 'A') {
+                hasAdmin = true;
+                hasWrite = true;
+                hasEditor = true;
+                hasRead = true;
+            } else if (acl.permission === 'W') {
+                hasWrite = true;
+                hasEditor = true;
+                hasRead = true;
+            } else if (acl.permission === 'E') {
+                hasEditor = true;
+                hasRead = true;
+            } else if (acl.permission === 'R') {
+                hasRead = true;
+            }
         }
     }
-    if (requiredPermission === 'W') return hasWrite;
-    if (requiredPermission === 'R') return hasWrite || hasRead;
+    if (requiredPermission === 'A') return hasAdmin;
+    if (requiredPermission === 'W') return hasWrite || hasAdmin;
+    if (requiredPermission === 'E') return hasWrite || hasEditor || hasAdmin;
+    if (requiredPermission === 'R') return hasWrite || hasEditor || hasRead || hasAdmin;
     return false;
 }
 

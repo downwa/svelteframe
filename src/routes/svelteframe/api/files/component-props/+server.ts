@@ -10,7 +10,7 @@ function getNodeText(node: any, source: string): string {
   return source.substring(node.start, node.end);
 }
 
-export async function GET({ url }) {
+export async function GET({ url }: any) {
   const filePath = url.searchParams.get('path');
   if (!filePath) {
     throw error(400, 'File path is required');
@@ -37,7 +37,7 @@ export async function GET({ url }) {
                 const defaultValue = declaration.init
                   ? getNodeText(declaration.init, content)
                   : 'undefined';
-                
+
                 props.push({ name, type: typeAnnotation, defaultValue });
               }
             }

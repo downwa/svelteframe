@@ -3,7 +3,7 @@
 import { browser } from '$app/environment';
 import { page } from '$app/stores';
 import { get } from 'svelte/store';
-import { debugLog, debugWarn, debugError } from './server/debug';
+import { debugLog, debugWarn, debugError } from './debug';
 
 const CONTAINER_SELECTOR =
   'p, h1, h2, h3, h4, h5, h6, div, li, td, th, section, article'; // Not to the depth of span
@@ -25,7 +25,7 @@ export function svelteframeLayoutHelper(
       //alert(JSON.stringify(page));
       //window.location.href = '/'; // Redirect to the top level if routeId is not defined
     }
-    debugWarn('[SvelteFrame] routeId is undefined or null, returning default layout state.');
+    // debugWarn('[SvelteFrame] routeId is undefined or null, returning default layout state.');
     return {
       showHeader: true,
       showFooter: true,
@@ -41,10 +41,18 @@ export function svelteframeLayoutHelper(
     routeId?.includes('/svelteframe/preview') || url.searchParams.has('preview');
 
   const isEditorRoute = routeId?.includes('/svelteframe/editor');
-  if (isPreviewRoute || isEditorRoute) {
+  const isPerformanceReviewRoute = routeId?.includes('/performance-review');
+  const isCaptureRoute = routeId?.includes('/svelteframe/capture');
+  const isPaymentIframeRoute =
+    routeId?.includes('/payment/cancelled') ||
+    routeId?.includes('/payment/complete') ||
+    url.pathname.startsWith('/payment/cancelled/') ||
+    url.pathname.startsWith('/payment/complete/');
+
+  if (isPreviewRoute || isEditorRoute || isPaymentIframeRoute || isPerformanceReviewRoute || isCaptureRoute) {
     state.showHeader = false;
     // Hide footer in editor so we can render an editable one.
-    if (isEditorRoute) {
+    if (isEditorRoute || isPaymentIframeRoute || isPerformanceReviewRoute || isCaptureRoute) {
       state.showFooter = false;
     }
   }
@@ -251,7 +259,7 @@ function getSelector(el: Element | null): string {
     if (parent) {
       const siblings = Array.from(parent.children);
       const sameTagSiblings = siblings.filter(
-        (sibling) => sibling.nodeName === currentEl.nodeName,
+        (sibling) => sibling.nodeName === currentEl!.nodeName,
       );
       if (sameTagSiblings.length > 1) {
         const index = sameTagSiblings.indexOf(currentEl) + 1;

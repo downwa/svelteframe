@@ -9,11 +9,14 @@
 	export let activeComponentId: string | null = null;
 	export let activeSegmentId: string | null = null;
 	export let currentParentId: string | null = null;
+	export let hasFooter: boolean = true;
 
 	const dispatch = createEventDispatcher();
 	let loading = false;
 	let error = '';
 	let highlightedSegment: any = null;
+	let sidebarElement: HTMLElement;
+	const ROW_HEIGHT = 28; // Estimated row height in pixels
 
 	$: if (filePath && isRoot) {
 		loadStructure(filePath);
@@ -30,30 +33,59 @@
 			});
 			if (res.ok) {
 				const data = await res.json();
-				segments = data.segments.map((s: any) => ({
-					...s,
-					expanded: false,
-					children: null,
-					isLoadingChildren: false
-				}));
+				// Helper to recursively format (filter hidden, add UI state)
+				const formatSegments = (list: any[]): any[] => {
+					return list
+						.filter((s) => !s.hidden)
+						.map((s) => ({
+							...s,
+							expanded: false,
+							children: s.children ? formatSegments(s.children) : null,
+							isLoadingChildren: false
+						}));
+				};
 
-				if (path.includes('+page.svelte')) {
-					segments.push({
-						id: 'global-footer',
-						type: 'logic',
-						subtype: 'InlineComponent',
-						tagName: 'Footer',
-						start: -1,
-						end: -1,
-						depth: 0,
-						preview: 'Footer',
-						resolvedPath: 'src/lib/components/Footer.svelte',
-						expanded: false,
-						children: null,
-						isLoadingChildren: false,
-						isManuallyAdded: true
-					});
+				segments = formatSegments(data.segments);
+
+				if (path.includes('+page.svelte') && hasFooter) {
+					// Manually fetch footer structure so its children are populated
+					const footerPath = 'src/lib/components/Footer.svelte';
+					try {
+						const footerRes = await fetch('/svelteframe/api/components/analyze', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({ filePath: footerPath })
+						});
+						let footerChildren = null;
+						if (footerRes.ok) {
+							const footerData = await footerRes.json();
+							footerChildren = formatSegments(footerData.segments);
+						}
+
+						segments.push({
+							id: 'global-footer',
+							type: 'component',
+							subtype: 'InlineComponent',
+							tagName: 'Footer',
+							start: -1,
+							end: -1,
+							depth: 0,
+							preview: 'Footer',
+							resolvedPath: footerPath,
+							expanded: false,
+							children: footerChildren,
+							isLoadingChildren: false,
+							isManuallyAdded: true
+						});
+					} catch (e) {
+						console.error('Failed to load footer structure', e);
+					}
 				}
+
+				// Auto-expand levels until it would trigger scrolling
+				setTimeout(() => {
+					autoExpandLevels();
+				}, 100);
 			} else {
 				error = 'Failed to load structure';
 			}
@@ -64,41 +96,10 @@
 		}
 	}
 
-	async function toggleExpand(segment: any) {
-		if (!segment.resolvedPath) {
-			segment.expanded = !segment.expanded;
-			segments = [...segments];
-			return;
-		}
-
+	function toggleExpand(segment: any) {
+		// Pure UI toggle — children are already pre-resolved by the analyze API
 		segment.expanded = !segment.expanded;
 		segments = [...segments];
-
-		if (segment.expanded && !segment.children && !segment.isLoadingChildren) {
-			segment.isLoadingChildren = true;
-			segments = [...segments];
-
-			try {
-				const res = await fetch('/svelteframe/api/components/analyze', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ filePath: segment.resolvedPath })
-				});
-				if (res.ok) {
-					const data = await res.json();
-					segment.children = data.segments.map((s: any) => ({
-						...s,
-						expanded: false,
-						children: null
-					}));
-				}
-			} catch (e) {
-				console.error(e);
-			} finally {
-				segment.isLoadingChildren = false;
-				segments = [...segments];
-			}
-		}
 	}
 
 	function handleEdit(segment: any) {
@@ -122,85 +123,40 @@
 		return '';
 	}
 
-	const findInList = async (
+	/**
+	 * Simple recursive search by ID through the pre-resolved tree.
+	 * No API calls needed — the full tree is already loaded.
+	 */
+	const findInList = (
 		list: any[],
-		targetPath: string,
-		targetStart: string | number,
-		listContextPath: string,
+		targetId: string,
 		currentParentId: string | null = null
-	): Promise<{ segment: any; parentId: string | null } | null> => {
-		console.log(
-			`[StructureSidebar] findInList: searching for "${targetStart}" in "${listContextPath}" (Target: "${targetPath}")`
-		);
-
+	): { segment: any; parentId: string | null } | null => {
 		for (const seg of list) {
-			if (listContextPath === targetPath) {
-				const isMatch =
-					typeof targetStart === 'string'
-						? seg.id === targetStart || `${seg.start}-${seg.end}` === targetStart
-						: seg.start === targetStart ||
-							(targetStart !== -1 && seg.start <= targetStart && seg.end >= targetStart);
-
-				if (isMatch) {
-					console.log(`[StructureSidebar] Found match in current context: ${seg.id}`);
-					return { segment: seg, parentId: currentParentId };
-				}
+			// Direct ID match
+			if (seg.id === targetId) {
+				return { segment: seg, parentId: currentParentId };
 			}
 
-			if (seg.resolvedPath) {
-				const isParentOfTarget = targetPath.startsWith(seg.resolvedPath);
-				const isExactTarget = targetPath === seg.resolvedPath;
-
-				if (isParentOfTarget || isExactTarget) {
-					// Only expand/dive if we haven't found the target yet
-					const isTargetComponent = isExactTarget && seg.id === targetStart;
-
-					if (!isTargetComponent) {
-						console.log(
-							`[StructureSidebar] Diving into component: ${seg.tagName || seg.type} (${seg.resolvedPath})`
-						);
-
-						if (!seg.expanded) await toggleExpand(seg);
-						if (seg.children) {
-							const nextParentId = seg.type === 'component' ? seg.id : currentParentId;
-							const found = await findInList(
-								seg.children,
-								targetPath,
-								targetStart,
-								seg.resolvedPath,
-								nextParentId
-							);
-							if (found) {
-								seg.expanded = true;
-								segments = [...segments];
-								return found;
-							}
-						}
-					}
-				}
-			}
-
-			if (seg.children && !seg.resolvedPath) {
-				const nextParentId = seg.type === 'component' ? seg.id : currentParentId;
-				const found = await findInList(
-					seg.children,
-					targetPath,
-					targetStart,
-					listContextPath,
-					nextParentId
-				);
+			// Recurse into children
+			if (seg.children) {
+				const isComp =
+					seg.type === 'component' ||
+					(seg.type === 'logic' && seg.subtype === 'InlineComponent') ||
+					seg.tagName === 'Footer';
+				const nextParentId = isComp ? seg.id : currentParentId;
+				const found = findInList(seg.children, targetId, nextParentId);
 				if (found) {
+					// Auto-expand parent so the found segment is visible
 					seg.expanded = true;
-					segments = [...segments];
 					return found;
 				}
 			}
 		}
-		console.log(`[StructureSidebar] findInList: no match found in "${listContextPath}"`);
 		return null;
 	};
 
-	export async function highlightSegment(componentPath: string, segmentIdOrStart: string | number) {
+	export async function highlightSegment(componentPath: string, segmentId: string) {
 		if (loading) {
 			let attempts = 0;
 			while (loading && attempts < 20) {
@@ -209,8 +165,8 @@
 			}
 		}
 
-		console.log('[StructureSidebar] highlightSegment:', componentPath, segmentIdOrStart);
-		const result = await findInList(segments, componentPath, segmentIdOrStart, filePath || '');
+		console.log('[StructureSidebar] highlightSegment:', segmentId);
+		const result = findInList(segments, segmentId);
 		if (result) {
 			const { segment: found, parentId } = result;
 			console.log(
@@ -221,7 +177,7 @@
 				parentId
 			);
 			highlightedSegment = found;
-			segments = [...segments];
+			segments = [...segments]; // Trigger reactivity for auto-expanded parents
 
 			if (found.type === 'html' && !found.isWrapper) {
 				console.log('[StructureSidebar] Auto-editing HTML segment');
@@ -229,42 +185,51 @@
 			}
 
 			setTimeout(() => {
-				const element = document.querySelector(`[data-segment-id="${found.start}-${found.end}"]`);
+				const element = document.querySelector(`[data-segment-id="${found.id}"]`);
 				if (element) {
 					console.log('[StructureSidebar] Scrolling to segment');
 					element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 				}
 			}, 150);
+			return result;
 		} else {
-			console.warn(
-				'[StructureSidebar] Segment not found in structure:',
-				componentPath,
-				segmentIdOrStart
-			);
+			console.warn('[StructureSidebar] Segment not found in structure:', segmentId);
+		}
+	}
 
-			// Notify the parent (EditorPane) to open the Properties window
-			//
-			// Get the component we were actually looking inside
-			if (activeComponentId) {
-				const componentObj = segments.find((s) => s.id === activeComponentId);
+	function autoExpandLevels() {
+		if (!sidebarElement || segments.length === 0) return;
 
-				console.log('[StructureSidebar] Component object:', componentObj);
-				// Check if this component has a resolved source file path
-				if (componentObj && componentObj.resolvedPath) {
-					console.log(
-						'[StructureSidebar] Segment not found, requesting to open component source:',
-						componentObj.resolvedPath
-					);
+		const availableHeight = sidebarElement.clientHeight - 40; // Subtract header height
+		let currentRows = segments.length;
 
-					// Dispatch the request-open event.
-					// This will bubble up or be handled by EditorPane.
-					dispatch('editComponent', {
-						path: componentObj.resolvedPath,
-						name: componentObj.tagName
-					});
+		// Local recursive helper to expand a specific level
+		const expandLevel = (list: any[]): number => {
+			let addedRows = 0;
+			for (const seg of list) {
+				if (seg.children && seg.children.length > 0 && !seg.expanded) {
+					// Check if adding these children would exceed the height
+					if ((currentRows + seg.children.length) * ROW_HEIGHT < availableHeight) {
+						seg.expanded = true;
+						addedRows += seg.children.length;
+						currentRows += seg.children.length;
+					}
 				}
 			}
-		}
+
+			// If we added rows at this level, try the next level deeper
+			if (addedRows > 0) {
+				for (const seg of list) {
+					if (seg.expanded && seg.children) {
+						expandLevel(seg.children);
+					}
+				}
+			}
+			return addedRows;
+		};
+
+		expandLevel(segments);
+		segments = [...segments]; // Trigger reactivity
 	}
 
 	function handleRowClick(segment: any) {
@@ -275,9 +240,15 @@
 		}
 		dispatch('select', { segment, parentId: currentParentId });
 	}
+	function handleKeydown(event: KeyboardEvent, segment: any) {
+		if (event.key === 'Enter' || event.key === ' ') {
+			event.preventDefault();
+			handleRowClick(segment);
+		}
+	}
 </script>
 
-<div class="structure-sidebar" class:root={isRoot}>
+<div class="structure-sidebar" class:root={isRoot} bind:this={sidebarElement}>
 	{#if isRoot}
 		<div class="header">Structure</div>
 	{/if}
@@ -294,21 +265,36 @@
 				<div class="segment-wrapper">
 					<div
 						class="row"
-						class:has-children={!!segment.resolvedPath}
+						class:has-children={!!segment.children || !!segment.resolvedPath}
 						class:editable={segment.type === 'html'}
 						class:non-editable={segment.type !== 'html'}
 						class:interactive={segment.isInteractive}
 						class:highlighted={highlightedSegment === segment}
 						class:component-active={segment.id === activeComponentId}
 						class:segment-active={segment.id === activeSegmentId}
-						data-segment-id="{segment.start}-{segment.end}"
+						data-segment-id={segment.id}
 						title={getTooltip(segment)}
 						on:click={() => handleRowClick(segment)}
+						on:keydown={(e) => handleKeydown(e, segment)}
+						role="button"
+						tabindex="0"
 					>
 						<!-- Expander Arrow -->
 						<span class="expander">
-							{#if segment.resolvedPath}
-								{segment.expanded ? '▼' : '▶'}
+							{#if segment.children || segment.resolvedPath}
+								<span
+									on:click|stopPropagation={() => toggleExpand(segment)}
+									on:keydown|stopPropagation={(e) => {
+										if (e.key === 'Enter' || e.key === ' ') {
+											e.preventDefault();
+											toggleExpand(segment);
+										}
+									}}
+									role="button"
+									tabindex="0"
+									aria-label={segment.expanded ? 'Collapse' : 'Expand'}
+									>{segment.expanded ? '▼' : '▶'}</span
+								>
 							{:else}
 								<span class="spacer"></span>
 							{/if}
@@ -345,21 +331,17 @@
 					</div>
 
 					<!-- Children (Recursive) -->
-					{#if segment.expanded}
+					{#if segment.expanded && segment.children}
 						<div class="children" transition:slide|local>
-							{#if segment.isLoadingChildren}
-								<div class="loading-sub">Loading...</div>
-							{:else if segment.children}
-								<svelte:self
-									bind:segments={segment.children}
-									isRoot={false}
-									{activeComponentId}
-									{activeSegmentId}
-									currentParentId={segment.type === 'component' ? segment.id : currentParentId}
-									on:edit={forwardEdit}
-									on:select={forwardSelect}
-								/>
-							{/if}
+							<svelte:self
+								bind:segments={segment.children}
+								isRoot={false}
+								{activeComponentId}
+								{activeSegmentId}
+								currentParentId={segment.type === 'component' ? segment.id : currentParentId}
+								on:edit={forwardEdit}
+								on:select={forwardSelect}
+							/>
 						</div>
 					{/if}
 				</div>
@@ -463,12 +445,5 @@
 
 	.label {
 		font-weight: 500;
-	}
-
-	.loading-sub {
-		padding-left: 20px;
-		font-size: 11px;
-		font-style: italic;
-		color: #666;
 	}
 </style>

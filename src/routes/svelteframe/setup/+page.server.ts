@@ -1,17 +1,35 @@
-// +server.ts
 import type { PageServerLoad } from './$types';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 
 const CONFIRMATION_FILE = '0-SvelteFrame-Admin.confirm';
+const CONFIG_FLAG_FILE = '.svelteframe-configured';
 
-export const load: PageServerLoad = async ({ cookies }) => {
-  console.log('Generating admin confirmation key...');
-  const key = crypto.randomBytes(24).toString('hex');
-  const content = `Admin confirmation key: ${key}`;
+export const load: PageServerLoad = (async ({ cookies }) => {
+  // Check if session cookie exists
+  const session = cookies.get('svelteframe_setup_session');
+  let key = '';
   const filePath = path.resolve(CONFIRMATION_FILE);
-  fs.writeFileSync(filePath, content);
+  const fileExists = fs.existsSync(filePath);
+
+  if (!session && !fileExists) {
+    console.log('Generating admin confirmation key...');
+    key = crypto.randomBytes(24).toString('hex');
+    const content = `Admin confirmation key: ${key}`;
+    fs.writeFileSync(filePath, content);
+    console.log('--- ADMIN CONFIRMATION KEY GENERATED ---');
+    console.log(`KEY: ${key}`);
+    console.log('-----------------------------------------');
+  } else if (fileExists) {
+    // If we have a file, extract the key for hashing/comparison
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const match = content.match(/Admin confirmation key: (.*)/);
+    if (match) key = match[1];
+  }
+
+  const currentKeyHash = key ? crypto.createHash('sha256').update(key).digest('hex') : '';
+  const isConfigured = fs.existsSync(path.resolve(CONFIG_FLAG_FILE));
 
   // Read existing .env for pre-filling
   const envPath = path.resolve('.env');
@@ -26,13 +44,13 @@ export const load: PageServerLoad = async ({ cookies }) => {
     }
   }
 
-  // Check if session cookie exists
-  const session = cookies.get('svelteframe_setup_session');
+  const isAuthenticated = session === currentKeyHash || (currentKeyHash === '' && !!session && isConfigured);
 
   return {
     key: JSON.stringify({ key }),
     env,
-    isAuthenticated: !!session,
+    isAuthenticated,
+    isConfigured,
     projectRoot: process.cwd()
   };
-};
+}) satisfies PageServerLoad;

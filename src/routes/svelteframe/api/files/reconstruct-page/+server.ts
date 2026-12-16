@@ -20,7 +20,7 @@ function reconstructSvelteFile(ast: any): string {
     parts.push('<script lang="ts">');
 
     // Add managed imports
-    ast.imports.forEach((imp: any) => {
+    ast.imports?.forEach((imp: any) => {
       const typeKeyword = imp.kind === 'type' ? 'type ' : '';
       const defaultImport = imp.specifiers.find(
         (s: any) => s.type === 'ImportDefaultSpecifier',
@@ -39,7 +39,7 @@ function reconstructSvelteFile(ast: any): string {
       parts.push(`  ${importString}`);
     });
 
-    if (ast.imports.length > 0) parts.push('');
+    if (ast.imports?.length > 0) parts.push('');
 
     // Add unmanaged script content (logic, local vars, etc.)
     if (ast.unmanagedScript) {
@@ -47,7 +47,7 @@ function reconstructSvelteFile(ast: any): string {
     }
 
     // Add managed props (constants)
-    ast.props.forEach((prop: any) => {
+    ast.props?.forEach((prop: any) => {
       const exportPrefix = prop.exported ? 'export ' : '';
 
       // --- FIX: Ensure the colon is present between the name and typeAnnotation ---
@@ -75,7 +75,7 @@ function reconstructSvelteFile(ast: any): string {
     if (ast.head.title) {
       templateParts.push(`  <title>${ast.head.title}</title>`);
     }
-    ast.head.meta.forEach((meta: any) => {
+    ast.head.meta?.forEach((meta: any) => {
       templateParts.push(
         `  <meta name="${meta.name}" content="${meta.content}" />`,
       );
@@ -96,9 +96,10 @@ function reconstructSvelteFile(ast: any): string {
           .join(' ');
         templateParts.push(`<${block.name} ${propsString} />`);
         break;
-      case 'logic':
-      case 'html':
-        templateParts.push(block.content);
+      default:
+        if (block.content) {
+          templateParts.push(block.content);
+        }
         break;
     }
   });
@@ -114,7 +115,7 @@ function reconstructSvelteFile(ast: any): string {
   return parts.join('\n');
 }
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals }: any) => {
   try {
     const { filePath, ast } = await request.json();
 
@@ -131,6 +132,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     }
 
     const fileContent = reconstructSvelteFile(ast);
+    if (!fileContent || fileContent.trim() === '') {
+      throw error(400, 'Reconstructed file content is empty. Refusing to save to prevent data loss.');
+    }
+
     const { createBackup } = await import(
       '$routes/svelteframe/lib/server/file-utils'
     );

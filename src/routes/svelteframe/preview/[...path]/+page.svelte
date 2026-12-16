@@ -3,8 +3,9 @@
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
-	import Footer from '$lib/components/Footer.svelte';
-	import { debugLog, debugWarn, debugError } from '../../lib/server/debug';
+	import { debugLog, debugWarn, debugError } from '../../lib/debug';
+
+	let FooterComponent: any = null;
 
 	let component: any = null;
 	let error: string | null = null;
@@ -125,6 +126,14 @@
 		hasScanned = false;
 		document.body.addEventListener('click', handleClick, true);
 
+		// Dynamically load Footer if it exists
+		try {
+			const mod = await import(/* @vite-ignore */ '/src/lib/components/Footer.svelte');
+			FooterComponent = mod.default;
+		} catch (_) {
+			/* Footer.svelte not present — skip */
+		}
+
 		try {
 			if (componentPath) {
 				// --- FIX (Item 4): Correct the dynamic import path ---
@@ -158,7 +167,9 @@
 	{:else}
 		<p>Loading component preview...</p>
 	{/if}
-	<Footer />
+	{#if FooterComponent}
+		<svelte:component this={FooterComponent} />
+	{/if}
 </div>
 
 <style>

@@ -150,21 +150,13 @@
 				// PRF Not Supported - Fallback to Recovery Password
 				if (hasRecoveryPassword) {
 					// User already has a recovery password. They don't NEED a new one.
-					// But we should explain this.
-					alert(
-						"Your device doesn't support advanced encryption. Since you already have a recovery password set, you will be able to use it to unlock your data on this device."
-					);
-					// We send NONE as wrapper type because we don't need a DEVICE-SPECIFIC wrapper for recovery passwords.
 					// The global one will work.
 					finalWrapperType = 'NONE';
 				} else {
-					alert(
-						"Your device doesn't support advanced encryption. You must create a recovery password now to secure your account on this device."
-					);
 					const result = await waitForRecoveryPassword(unwrappedMEK);
 					finalWrappedKey = result.wrappedKey;
 					finalSalt = result.salt;
-					finalWrapperType = 'RECOVERY_PASSWORD';
+					finalWrapperType = result.type === 'PASSTHROUGH' ? 'NONE' : 'RECOVERY_PASSWORD';
 				}
 			}
 
@@ -240,6 +232,8 @@
 	bind:show={showRecoveryModal}
 	bind:mode={recoveryMode}
 	mek={pendingMek}
+	{username}
+	allowOptOut={true}
 	on:success={handleRecoverySuccess}
 	on:close={handleRecoveryClose}
 />

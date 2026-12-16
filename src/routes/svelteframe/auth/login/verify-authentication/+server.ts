@@ -14,7 +14,7 @@ import {
 import {
   debugLog,
   debugError,
-} from '$routes/svelteframe/lib/server/debug';
+} from '$routes/svelteframe/lib/debug';
 
 export async function POST({ request, cookies }) {
   const { username, data: assertionResponse, purpose } = await request.json();
@@ -24,20 +24,15 @@ export async function POST({ request, cookies }) {
     throw error(404, 'User not found');
   }
 
-  // Convert the incoming credential ID from a string to a buffer for comparison
-  const assertionResponseIdBuffer = isoBase64URL.toBuffer(assertionResponse.id);
+  // Convert the incoming credential ID to base64url if it's not already
+  const assertionResponseId = assertionResponse.id;
 
-  // Find the authenticator by performing a robust byte-by-byte buffer comparison
+  // Find the authenticator by performing a robust string comparison of the base64url-encoded IDs
   const authenticator = user.credentials.find((cred) => {
-    if (cred.credentialID.length !== assertionResponseIdBuffer.length) {
-      return false;
-    }
-    for (let i = 0; i < cred.credentialID.length; i++) {
-      if (cred.credentialID[i] !== assertionResponseIdBuffer[i]) {
-        return false;
-      }
-    }
-    return true;
+    const credIdBase64 = typeof cred.credentialID === 'string'
+      ? cred.credentialID
+      : isoBase64URL.fromBuffer(cred.credentialID);
+    return credIdBase64 === assertionResponseId;
   });
 
   if (!authenticator) {
@@ -92,8 +87,9 @@ export async function POST({ request, cookies }) {
 
       debugLog('✅ Verification successful!');
       authenticator.counter = authenticationInfo.newCounter;
+      authenticator.lastUsedAt = new Date().toISOString();
       try {
-        await saveUser(user); // Save the updated counter first
+        await saveUser(user); // Save the updated counter and timestamp first
         debugLog('✅ saveUser successful!');
       } catch (err) {
         debugError('❌ FAILED to save user after verification:', err);

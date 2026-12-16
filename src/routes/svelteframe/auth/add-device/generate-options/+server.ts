@@ -4,10 +4,11 @@ import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { getDeviceToken, updateDeviceTokenStatus } from '$routes/svelteframe/lib/server/device-tokens';
 import { getUserById, saveUser } from '$routes/svelteframe/lib/server/auth';
 import { env } from '$env/dynamic/private';
+import { env as publicEnv } from '$env/dynamic/public';
 import type { RequestHandler } from './$types';
 import crypto from 'node:crypto';
 
-const RP_NAME = env.RP_NAME || 'SvelteFrame Portal';
+const RP_NAME = env.RP_NAME || publicEnv.PUBLIC_APP_NAME || 'SvelteFrame Portal';
 
 export const POST: RequestHandler = async ({ request, url, cookies }) => {
     try {

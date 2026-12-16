@@ -1,38 +1,116 @@
-# sv
+# SvelteFrame
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+SvelteFrame is a site framework built on [SvelteKit](https://svelte.dev/docs/kit)
+that adds a complete content-management layer to a SvelteKit project:
 
-## Creating a project
+- **Visual editor** — edit pages and components in the browser, with
+  click-to-source mapping, prop/style inspectors, CKEditor rich text,
+  media library, and AI-assisted voice editing (OpenRouter).
+- **User portal & accounts** — registration with email verification,
+  password and passkey (WebAuthn) sign-in, device tokens, encrypted
+  user profiles, and admin key management with DNS/GitHub fingerprint
+  verification.
+- **ACL-based access control** — per-path read/write/admin permissions
+  guarding routes, editor features, protected file sharing, and SSO
+  between registered sites.
+- **Site plumbing** — first-run setup wizard, templated email
+  (SMTP / Brevo / Microsoft Graph), cron jobs, mobile capture sessions
+  (photo/signature/ID from a phone via QR code), and an API explorer.
 
-If you're seeing this, you've probably already done this step. Congrats!
+Editor-only markup is compiled in **only for editing builds**: the
+`data-sp-id` / `data-sp-file` attributes the editor uses to map clicks
+back to source files are injected by a Svelte preprocessor that is
+enabled for `vite dev` and disabled for production builds, so shipped
+HTML stays clean. See `DEVELOPMENT.svelteframe.md` for details.
 
-```bash
-# create a new project in the current directory
-npx sv create
+## Quick start
 
-# create a new project in my-app
-npx sv create my-app
+Requires [Bun](https://bun.sh) (Node 20+ with npm also works; scripts
+below use Bun).
+
+```sh
+bun install
+cp .env.example .env   # then edit .env
+bun run dev
 ```
 
-## Developing
+On first run, SvelteFrame opens the setup wizard at
+`/svelteframe/setup`. It writes your configuration, creates the admin
+account named by `ADMINUSER`, and drops a `.svelteframe-configured`
+flag. After setup, sign in at `/svelteframe/auth/login` and open the
+portal at `/svelteframe/portal` or the editor at `/svelteframe`.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Runtime state (users, sessions, keys, uploads, logs) is stored as JSON
+files under `data/` — back that directory up, and never commit it.
 
-```bash
-npm run dev
+## Production
 
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+```sh
+bun run build
+bun build/index.js     # serves on $PORT (default 3000)
 ```
 
-## Building
+or with Docker:
 
-To create a production version of your app:
-
-```bash
-npm run build
+```sh
+docker build -t svelteframe .
+docker run -p 3000:3000 --env-file .env -v svelteframe-data:/app/data svelteframe
 ```
 
-You can preview the production build with `npm run preview`.
+Production builds are compiled sites: the visual editor needs source
+files, so editing happens against a dev (`bun run dev`) instance, and
+the compiled build is what you deploy. Set `ORIGIN` to your public URL
+and keep `data/` on persistent storage.
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+## Integrating into an existing SvelteKit project
+
+SvelteFrame lives under `src/routes/svelteframe/` plus a small host
+scaffolding (`src/hooks.server.ts`, `src/lib/authExceptions.ts`,
+`src/lib/portal-actions/`, and a few support modules under `src/lib/`).
+The setup wizard's integration step can copy that scaffolding into a
+target project, and `/svelteframe/pushupdate` can sync a standalone
+copy of the framework. `DEVELOPMENT.svelteframe.md` documents the
+extension points (portal actions, auth exceptions, public components,
+templates, and the HTTP APIs).
+
+## Configuration
+
+All configuration is via environment variables; `.env.example` lists
+every key with notes. The essentials:
+
+| Variable | Purpose |
+| --- | --- |
+| `PUBLIC_APP_NAME`, `PUBLIC_SITE_URL` | Site name/URL shown in the UI and emails |
+| `ADMINUSER` | Username of the first admin account |
+| `ORIGIN`, `RPID` | Public origin and WebAuthn relying-party ID |
+| `PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile bot protection |
+| `MAIL_*` / `BREVO_*` / `MSGRAPH_*` | Outgoing email (pick one transport) |
+| `OPENROUTER_API_KEY` | AI voice editing (optional) |
+| `SVELTEFRAME_GH_TOKEN`, `SVELTEFRAME_GITHUB_REPO` | Content-edit pull requests (optional) |
+| `SVELTEFRAME_EDITOR_ATTRS` | Force editor attributes on (`1`) or off (`0`) |
+| `SVELTEFRAME_CSP_ORIGINS` | Extra origins to allow in the Content Security Policy |
+
+## Security notes
+
+- Admin public keys are only *trusted* after their fingerprints match
+  DNS TXT records (`_adminkeys.<your-domain>`) or an optional GitHub
+  keystore (`PUBLIC_GITHUB_KEYSTORE_URL`). The key registry endpoints
+  under `/api/crypto/` therefore accept registrations that remain
+  untrusted until verified out-of-band.
+- Mobile capture sessions are reachable anonymously by design (a phone
+  scans a QR code); session codes are unguessable and short-lived.
+- The setup wizard is protected by a confirmation file
+  (`0-*.confirm`) that must exist on the server before setup changes
+  are accepted.
+
+## Documentation
+
+- `README.svelteframe.md` — framework overview and feature notes.
+- `DEVELOPMENT.svelteframe.md` — development and extension guide.
+- `THIRD-PARTY-NOTICES.md` — bundled third-party components.
+
+## License
+
+License terms for SvelteFrame itself are to be added by the project
+owner. Third-party components retain their own licenses (see
+`THIRD-PARTY-NOTICES.md` and `package.json`).

@@ -2,6 +2,7 @@
 import { json, error } from '@sveltejs/kit';
 import { generateRegistrationOptions } from '@simplewebauthn/server';
 import { env } from '$env/dynamic/private';
+import { env as publicEnv } from '$env/dynamic/public';
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import crypto from 'node:crypto';
 import {
@@ -9,7 +10,7 @@ import {
   saveUser,
   encodeUsernameForCookie
 } from '$routes/svelteframe/lib/server/auth';
-import { debugLog } from '$routes/svelteframe/lib/server/debug';
+import { debugLog } from '$routes/svelteframe/lib/debug';
 
 const REGISTRATION_SESSION_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -71,7 +72,7 @@ export async function POST({ request, cookies }) {
   }
 
   const options = await generateRegistrationOptions({
-    rpName: env.RP_NAME || 'SvelteFrame',
+    rpName: env.RP_NAME || publicEnv.PUBLIC_APP_NAME || 'SvelteFrame',
     rpID: env.RPID,
     userID: Buffer.from(user.id, 'utf-8'),
     userName: finalDisplayName,

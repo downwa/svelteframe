@@ -60,7 +60,7 @@ async function analyzeComponentUsage(
   return usageMap;
 }
 
-export async function GET({ locals }) {
+export async function GET({ locals }: any) {
   const pagesDir = path.resolve('src/routes');
   const componentsDir = path.resolve('src/lib/components');
 
@@ -143,14 +143,88 @@ function formatFileEntries(
         entry.usedBy = usageMap.get(normalizedPath);
       }
       return entry;
-    });
+    })
+    .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 // POINT 11: Add a new POST handler for restoring backups
-export async function POST({ request }) {
-  const { action, filePath, backupFile } = await request.json();
+export async function POST({ request }: any) {
+  const body = await request.json();
+  const { action } = body;
+
+  if (action === 'create') {
+    const { type, routePath, template } = body;
+    try {
+      let relativePath = '';
+      let fileContent = '<script lang="ts">\n\n</script>\n\n';
+
+      if (type === 'page') {
+        // Normalize routePath: remove leading/trailing slashes
+        const cleanPath = routePath.replace(/^\/+|\/+$/g, '');
+        relativePath = path.join('src/routes', cleanPath, '+page.svelte');
+      } else {
+        // Component
+        const cleanPath = routePath.replace(/^\/+|\/+$/g, '');
+        if (!cleanPath.endsWith('.svelte')) {
+          relativePath = path.join('src/lib/components', cleanPath + '.svelte');
+        } else {
+          relativePath = path.join('src/lib/components', cleanPath);
+        }
+      }
+
+      const fullPath = path.resolve(relativePath);
+      const dir = path.dirname(fullPath);
+
+      // Load template if provided
+      if (template) {
+        const templatePath = path.resolve('src/routes/svelteframe/templates', `${template}.svelte`);
+        try {
+          fileContent = await fs.readFile(templatePath, 'utf-8');
+        } catch (e) {
+          console.warn(`Template ${template} not found, using default.`);
+        }
+      }
+
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(fullPath, fileContent);
+
+      return json({ success: true, path: relativePath });
+    } catch (e: any) {
+      console.error('Create error:', e);
+      throw error(500, `Failed to create file: ${e.message}`);
+    }
+  }
+
+  if (action === 'delete') {
+    const { filePath } = await request.json();
+    try {
+      const fullPath = path.resolve(filePath);
+      await fs.unlink(fullPath);
+      return json({ success: true });
+    } catch (e: any) {
+      console.error('Delete error:', e);
+      throw error(500, `Failed to delete file: ${e.message}`);
+    }
+  }
+
+  if (action === 'rename') {
+    const { oldPath, newPath } = body;
+    try {
+      const oldFullPath = path.resolve(oldPath);
+      const newFullPath = path.resolve(newPath);
+      const dir = path.dirname(newFullPath);
+
+      await fs.mkdir(dir, { recursive: true });
+      await fs.rename(oldFullPath, newFullPath);
+      return json({ success: true });
+    } catch (e: any) {
+      console.error('Rename error:', e);
+      throw error(500, `Failed to rename file: ${e.message}`);
+    }
+  }
 
   if (action === 'restore') {
+    const { filePath, backupFile } = body;
     try {
       const fullPath = path.resolve(filePath);
       const dir = path.dirname(fullPath);

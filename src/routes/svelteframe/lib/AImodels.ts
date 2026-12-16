@@ -7,4 +7,5 @@ export const AI_MODELS = [
     { "id": "liquid/lfm-2.5-1.2b-thinking:free", "name": "LFM2.5-1.2B-Thinking (free)" },
     { "id": "liquid/lfm-2.5-1.2b-instruct:free", "name": "LFM2.5-1.2B-Instruct (free)" },
     { "id": "black-forest-labs/flux.2-klein-4b", "name": "FLUX.2 Klein 4B" },
+    { "id": "openrouter/hunter-alpha:free", "name": "Hunter Alpha (free)" },
 ]

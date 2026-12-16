@@ -4,22 +4,26 @@
 
 	const dispatch = createEventDispatcher();
 
+	let type: 'page' | 'component' = 'page';
 	let templates: string[] = [];
 	let routePath = '';
 	let selectedTemplate = '';
 	let modalContentEl: HTMLElement;
+	let isLoading = false;
+	let errorMsg = '';
+	let isBackdropMouseDown = false;
 
-	onMount(async () => {
-		try {
-			const res = await fetch('/svelteframe/api/templates');
-			if (!res.ok) throw new Error('Failed to load templates');
-			templates = await res.json();
-			if (templates.length > 0) {
-				selectedTemplate = templates[0];
+	onMount(() => {
+		const loadTemplates = async () => {
+			try {
+				const res = await fetch('/svelteframe/api/templates');
+				if (!res.ok) throw new Error('Failed to load templates');
+				templates = await res.json();
+			} catch (e) {
+				console.error(e);
 			}
-		} catch (e) {
-			console.error(e);
-		}
+		};
+		loadTemplates();
 
 		function handleKeydown(event: KeyboardEvent) {
 			if (event.key === 'Escape') {
@@ -35,14 +39,35 @@
 		};
 	});
 
-	async function createPage() {
-		console.log('Creating page:', { routePath, selectedTemplate });
-		dispatch('close');
-	}
+	async function createFile() {
+		if (!routePath) return;
+		isLoading = true;
+		errorMsg = '';
 
-	function handleBackdropClick(event: MouseEvent) {
-		if (event.target === event.currentTarget) {
-			dispatch('close');
+		try {
+			const res = await fetch('/svelteframe/api/files', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'create',
+					type,
+					routePath,
+					template: selectedTemplate
+				})
+			});
+
+			const result = await res.json();
+
+			if (res.ok && result.success) {
+				dispatch('created', { path: result.path });
+				dispatch('close');
+			} else {
+				errorMsg = result.message || 'Failed to create file.';
+			}
+		} catch (e: any) {
+			errorMsg = 'Error connecting to server.';
+		} finally {
+			isLoading = false;
 		}
 	}
 
@@ -55,7 +80,11 @@
 
 <div
 	class="modal-backdrop"
-	on:click={handleBackdropClick}
+	on:mousedown={(e) => e.target === e.currentTarget && (isBackdropMouseDown = true)}
+	on:mouseup={(e) => {
+		if (isBackdropMouseDown && e.target === e.currentTarget) dispatch('close');
+		isBackdropMouseDown = false;
+	}}
 	on:keydown={handleBackdropKeydown}
 	role="button"
 	tabindex="0"
@@ -64,29 +93,60 @@
 	<div
 		class="modal-content"
 		on:click|stopPropagation
+		on:keydown|stopPropagation={() => {}}
 		bind:this={modalContentEl}
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby="modal-title"
 		tabindex="-1"
 	>
-		<h2 id="modal-title">Create New Page</h2>
-		<form on:submit|preventDefault={createPage}>
+		<h2 id="modal-title">Create New {type === 'page' ? 'Page' : 'Component'}</h2>
+
+		{#if errorMsg}
+			<div class="error-banner">{errorMsg}</div>
+		{/if}
+
+		<form on:submit|preventDefault={createFile}>
+			<div class="type-toggle">
+				<button type="button" class:active={type === 'page'} on:click={() => (type = 'page')}>
+					Page
+				</button>
+				<button
+					type="button"
+					class:active={type === 'component'}
+					on:click={() => (type = 'component')}
+				>
+					Component
+				</button>
+			</div>
+
 			<label>
-				Route Path (e.g., 'about/team')
-				<input type="text" bind:value={routePath} required />
+				{type === 'page' ? "Route Path (e.g., 'about/team')" : "Name (e.g., 'HeroCard')"}
+				<input
+					type="text"
+					bind:value={routePath}
+					placeholder={type === 'page' ? 'products/details' : 'MyComponent'}
+					required
+				/>
 			</label>
+
 			<label>
 				Template
 				<select bind:value={selectedTemplate}>
+					<option value="">No Template (Empty File)</option>
 					{#each templates as template}
 						<option value={template}>{template}</option>
 					{/each}
 				</select>
 			</label>
+
 			<div class="actions">
-				<button type="button" on:click={() => dispatch('close')}>Cancel</button>
-				<button type="submit">Create</button>
+				<button type="button" on:click={() => dispatch('close')} disabled={isLoading}>
+					Cancel
+				</button>
+				<button type="submit" class="primary" disabled={isLoading || !routePath}>
+					{isLoading ? 'Creating...' : 'Create'}
+				</button>
 			</div>
 		</form>
 	</div>
@@ -137,5 +197,46 @@
 		justify-content: flex-end;
 		gap: 1rem;
 		margin-top: 1rem;
+	}
+	.error-banner {
+		background: #fee2e2;
+		color: #b91c1c;
+		padding: 0.75rem;
+		border-radius: 4px;
+		margin-bottom: 1rem;
+		font-size: 0.9rem;
+		border: 1px solid #fecaca;
+	}
+	.type-toggle {
+		display: flex;
+		gap: 0.5rem;
+		margin-bottom: 0.5rem;
+	}
+	.type-toggle button {
+		flex: 1;
+		padding: 0.5rem;
+		background: var(--sp-bg-input);
+		border: 1px solid var(--sp-border-main);
+		color: var(--sp-text-muted);
+		border-radius: 4px;
+		cursor: pointer;
+		font-size: 0.9rem;
+	}
+	.type-toggle button.active {
+		background: var(--sp-color-accent);
+		color: white !important;
+		border-color: var(--sp-color-accent);
+	}
+	button.primary {
+		background: var(--sp-color-accent);
+		color: white !important;
+		border: none;
+	}
+	button.primary:hover:not(:disabled) {
+		filter: brightness(1.1);
+	}
+	button:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
 	}
 </style>

@@ -1,0 +1,15 @@
+[
+  {
+    "id": "app.example.com",
+    "name": "Example App",
+    "domain": "app.example.com",
+    "redirects": [
+      "https://app.example.com/auth/sso/callback",
+      "https://app.example.com/"
+    ],
+    "aclPath": "site:app.example.com",
+    "aclLabel": "Example App Access",
+    "aclDescription": "Grants access to the example app at app.example.com",
+    "aclPermission": "R"
+  }
+]

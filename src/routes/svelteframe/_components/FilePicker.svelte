@@ -18,7 +18,7 @@
 	// NEW: Base path for relative resolution and masking (e.g. "src/routes")
 	export let basePath = '';
 	// NEW: Limit browsing within this directory
-	export let restrictTo = '';
+	// export let restrictTo = ''; // Removed as unused
 	// NEW: Browse an absolute system path (instead of project-relative)
 	export let absolutePath = '';
 	// NEW: Allow selecting folders
@@ -94,7 +94,11 @@
 	let fileInput: HTMLInputElement;
 	let isUploading = false;
 	$: canUploadCurrent = user
-		? hasPermission(user, internalActivePath ? norm(internalActivePath) + '/' : '', 'W')
+		? hasPermission(
+				user,
+				internalActivePath ? norm(internalActivePath) + '/' : '',
+				!internalActivePath || internalActivePath === '/' || internalActivePath === '' ? 'A' : 'W'
+			)
 		: false;
 
 	// Helper to normalize paths for comparison
@@ -340,8 +344,21 @@
 
 			if (initialPath) {
 				selectedPath = initialPath;
-				// Result: /images/board
-				internalActivePath = norm(path.dirname(toWebPath(initialPath)));
+
+				// Calculate internalActivePath (the branch to expand)
+				let relToWeb = toWebPath(initialPath);
+				let branchPath = norm(path.dirname(relToWeb));
+
+				// If we are in absolute mode, the tree nodes have relative paths internally (relative to absolutePath)
+				// but toWebPath returned a full absolute path. We need to strip the prefix to match internal tree state.
+				if (absolutePath) {
+					const normBase = absolutePath.replace(/\\/g, '/').replace(/\/+$/, '');
+					if (branchPath.startsWith(normBase)) {
+						branchPath = branchPath.substring(normBase.length).replace(/^\/+/, '');
+					}
+				}
+
+				internalActivePath = branchPath;
 				console.log(
 					`[FilePicker] 1. Priority Initial: ${selectedPath} -> Expanding: ${internalActivePath}`
 				);
@@ -437,6 +454,29 @@
 		const ext = pathStr.split('.').pop()?.toLowerCase();
 		return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext || '');
 	}
+
+	/**
+	 * Svelte action to scroll the element into view when it becomes selected.
+	 */
+	function scrollOnSelect(node: HTMLElement, isSelected: boolean) {
+		function scrollIntoView() {
+			if (isSelected) {
+				// Use a small delay to ensure the tree expansion has settled
+				setTimeout(() => {
+					node.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+				}, 50);
+			}
+		}
+
+		scrollIntoView();
+
+		return {
+			update(newIsSelected: boolean) {
+				isSelected = newIsSelected;
+				scrollIntoView();
+			}
+		};
+	}
 </script>
 
 <!-- Cannot use because node is not found: {@const nodePath = norm(node.path)} 
@@ -445,85 +485,95 @@
 	-->
 {#if !children}
 	<!-- ROOT MODAL STRUCTURE -->
-	<div class="picker-container">
-		<div class="picker-body">
-			<div class="file-tree-container">
-				{#if isLoading}
-					<p>Loading project structure...</p>
-				{:else if fetchError}
-					<div class="error-msg">
-						<p>{fetchError}</p>
-						{#if fetchError.includes('401') || fetchError.toLowerCase().includes('authenticate')}
-							<button on:click={() => dispatch('reauth', true)}>Go to Step 1: Authentication</button
+	<div
+		class="picker-backdrop"
+		on:click={handleBackdropClick}
+		on:keydown={(e) => e.key === 'Escape' && dispatch('close')}
+		role="button"
+		tabindex="-1"
+		aria-label="Close File Picker"
+	>
+		<div class="picker-container" on:click|stopPropagation role="presentation">
+			<div class="picker-body">
+				<div class="file-tree-container">
+					{#if isLoading}
+						<p>Loading project structure...</p>
+					{:else if fetchError}
+						<div class="error-msg">
+							<p>{fetchError}</p>
+							{#if fetchError.includes('401') || fetchError.toLowerCase().includes('authenticate')}
+								<button on:click={() => dispatch('reauth', true)}
+									>Go to Step 1: Authentication</button
+								>
+							{/if}
+							<button
+								on:click={() => {
+									fileTree = [];
+									loadProjectStructure();
+								}}>Retry</button
 							>
+						</div>
+					{:else}
+						<!-- Pass 'type' down to recursive children -->
+						<svelte:self
+							children={fileTree}
+							bind:internalActivePath
+							bind:selectedPath
+							{type}
+							{basePath}
+							{user}
+							{absolutePath}
+							{allowFolderSelection}
+							{showFiles}
+							{confirmButtonLabel}
+						/>
+					{/if}
+				</div>
+
+				<!-- PREVIEW PANEL (Only shown in Image Mode) -->
+				{#if type === 'image' && selectedPath}
+					<div class="preview-panel">
+						<h4>Preview</h4>
+						<div class="path-display">{selectedPath}</div>
+
+						{#if isImage(selectedPath)}
+							<div class="img-wrapper">
+								<img src={selectedPath} alt="Preview" />
+							</div>
+							{#if imageStats}
+								<div class="img-stats">
+									{imageStats.width}x{imageStats.height}px &bull; {imageStats.sizeStr}
+								</div>
+							{/if}
+						{:else}
+							<div class="no-preview">No preview available</div>
 						{/if}
-						<button
-							on:click={() => {
-								fileTree = [];
-								loadProjectStructure();
-							}}>Retry</button
-						>
 					</div>
-				{:else}
-					<!-- Pass 'type' down to recursive children -->
-					<svelte:self
-						children={fileTree}
-						bind:internalActivePath
-						bind:selectedPath
-						{type}
-						{basePath}
-						{user}
-						{absolutePath}
-						{allowFolderSelection}
-						{showFiles}
-						{confirmButtonLabel}
-					/>
 				{/if}
 			</div>
 
-			<!-- PREVIEW PANEL (Only shown in Image Mode) -->
-			{#if type === 'image' && selectedPath}
-				<div class="preview-panel">
-					<h4>Preview</h4>
-					<div class="path-display">{selectedPath}</div>
-
-					{#if isImage(selectedPath)}
-						<div class="img-wrapper">
-							<img src={selectedPath} alt="Preview" />
-						</div>
-						{#if imageStats}
-							<div class="img-stats">
-								{imageStats.width}x{imageStats.height}px &bull; {imageStats.sizeStr}
-							</div>
-						{/if}
-					{:else}
-						<div class="no-preview">No preview available</div>
-					{/if}
-				</div>
-			{/if}
-		</div>
-
-		<footer>
-			<input
-				type="file"
-				bind:this={fileInput}
-				on:change={handleUpload}
-				style="display:none"
-				accept={type === 'image' ? 'image/*' : '*'}
-			/>
-			{#if canUploadCurrent}
-				<button
-					class="add-button secondary"
-					disabled={isUploading}
-					on:click={() => fileInput.click()}
-				>
-					{isUploading ? 'Uploading...' : 'Upload File'}
+			<footer>
+				<input
+					type="file"
+					bind:this={fileInput}
+					on:change={handleUpload}
+					style="display:none"
+					accept={type === 'image' ? 'image/*' : '*'}
+				/>
+				{#if canUploadCurrent}
+					<button
+						class="add-button secondary"
+						disabled={isUploading}
+						on:click={() => fileInput.click()}
+					>
+						{isUploading ? 'Uploading...' : 'Upload File'}
+					</button>
+				{/if}
+				<button class="add-button" disabled={!selectedPath} on:click={confirmSelection}>
+					{confirmButtonLabel}
 				</button>
-			{/if}
-			<button class="add-button" disabled={!selectedPath} on:click={confirmSelection}>
-				{confirmButtonLabel}
-			</button>
-		</footer>
+			</footer>
+		</div>
 	</div>
 {:else}
 	<!-- RECURSIVE TREE ITEMS -->
@@ -549,8 +599,10 @@
 						class="node-btn folder"
 						class:selected={isSelected}
 						on:click|stopPropagation={() => toggleFolder(node.path)}
+						on:keydown={(e) => (e.key === 'Enter' || e.key === ' ') && toggleFolder(node.path)}
 						role="button"
 						tabindex="0"
+						use:scrollOnSelect={isSelected}
 					>
 						<span class="icon" class:expanded={isExpanded}>▶</span>
 						<span class="icon-folder">📁</span>
@@ -586,6 +638,7 @@
 						class="node-btn file"
 						class:selected={isSelected}
 						on:click|stopPropagation={() => (selectedPath = publicNodePath)}
+						use:scrollOnSelect={isSelected}
 					>
 						<span class="icon-file">📄</span>
 						{node.name}
@@ -597,32 +650,33 @@
 {/if}
 
 <style>
-	header {
+	/* Unused selectors removed: header, h2, .close-btn */
+
+	.picker-backdrop {
+		position: fixed;
+		top: 0;
+		left: 0;
+		width: 100vw;
+		height: 100vh;
+		background: rgba(0, 0, 0, 0.5);
 		display: flex;
-		justify-content: space-between;
 		align-items: center;
-		border-bottom: 1px solid #dee2e6;
-		padding: 1rem 1.5rem;
-		flex-shrink: 0;
-	}
-	h2 {
-		margin: 0;
-		font-size: 1.25rem;
-	}
-	.close-btn {
-		background: none;
-		border: none;
-		color: #6c757d;
-		font-size: 1.5rem;
-		cursor: pointer;
+		justify-content: center;
+		z-index: 9999;
+		backdrop-filter: blur(2px);
 	}
 
 	.picker-container {
+		width: 90vw;
+		max-width: 800px;
+		height: 80vh;
+		background: var(--sp-bg-main);
+		border-radius: 12px;
 		display: flex;
 		flex-direction: column;
-		height: 100%; /* Important: fill the FloatingToolWindow */
-		background: var(--sp-bg-main);
-		color: var(--sp-text-main);
+		box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+		overflow: hidden;
+		border: 1px solid var(--sp-border-main);
 	}
 
 	/* Body Layout */

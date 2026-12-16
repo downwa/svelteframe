@@ -15,7 +15,8 @@ export function getLocalTimestamp(date: Date = new Date()): string {
     const hours = pad(date.getHours());
     const minutes = pad(date.getMinutes());
     const seconds = pad(date.getSeconds());
-    return `${year}-${month}-${day}_${hours}-${minutes}-${seconds}`;
+    const ms = date.getMilliseconds().toString().padStart(3, '0');
+    return `${year}-${month}-${day}_${hours}-${minutes}-${seconds}_${ms}`;
 }
 
 /**
@@ -27,10 +28,13 @@ export function getLocalTimestamp(date: Date = new Date()): string {
 export async function createBackup(filePath: string): Promise<string | null> {
     try {
         const dir = path.dirname(filePath);
+        const backupDir = path.join(dir, 'backups');
+        await fs.mkdir(backupDir, { recursive: true });
+
         const fileName = path.basename(filePath);
         const timestamp = getLocalTimestamp();
         const backupFileName = `backup-${timestamp}_${fileName}`;
-        const backupPath = path.join(dir, backupFileName);
+        const backupPath = path.join(backupDir, backupFileName);
 
         const content = await fs.readFile(filePath, 'utf-8');
         await fs.writeFile(backupPath, content, 'utf-8');
@@ -61,6 +65,8 @@ export async function writeFileAtomic(
     data: string | Buffer,
     encoding: BufferEncoding = 'utf-8'
 ): Promise<void> {
+    const dir = path.dirname(filePath);
+    await fs.mkdir(dir, { recursive: true });
     const tempPath = `${filePath}.tmp`;
 
     try {
@@ -97,6 +103,8 @@ export function writeFileAtomicSync(
     data: string | Buffer,
     encoding: BufferEncoding = 'utf-8'
 ): void {
+    const dir = path.dirname(filePath);
+    fsSync.mkdirSync(dir, { recursive: true });
     const tempPath = `${filePath}.tmp`;
 
     try {
@@ -143,8 +151,12 @@ const fileLocks = new Map<string, Promise<void>>();
  */
 export async function withFileLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
     // Wait for any existing lock on this key
-    while (fileLocks.has(key)) {
-        await fileLocks.get(key);
+    if (fileLocks.has(key)) {
+        console.log(`[Lock] Waiting for lock: ${key}...`);
+        while (fileLocks.has(key)) {
+            await fileLocks.get(key);
+        }
+        console.log(`[Lock] Lock acquired: ${key}`);
     }
 
     // Create new lock
@@ -157,5 +169,16 @@ export async function withFileLock<T>(key: string, fn: () => Promise<T>): Promis
     } finally {
         fileLocks.delete(key);
         resolve!();
+        // console.log(`[Lock] Lock released: ${key}`);
     }
+}
+
+/**
+ * Checks if the current environment is "editable" (i.e. has a src folder).
+ * This is used to hide editing features in compiled production builds.
+ */
+export function isEditable(): boolean {
+    // In a standard SvelteKit layout, src is in the project root.
+    // When compiled/deployed, typically only the build/ (or .svelte-kit/) exists.
+    return fsSync.existsSync(path.resolve('src'));
 }

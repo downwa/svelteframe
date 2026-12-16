@@ -31,7 +31,9 @@
 	const chat = new Chat({
 		transport: new DefaultChatTransport({
 			api: '/svelteframe/api/ai/voice-edit',
-			body: { path: pagePath }
+			get body() {
+				return { path: pagePath };
+			}
 		})
 	});
 	(window as any).chat = chat;
@@ -329,7 +331,12 @@
 	style="left: {winX}px; top: {winY}px; width: {winWidth}px; height: {winHeight}px;"
 	bind:this={windowRef}
 >
-	<div class="title-bar" onmousedown={handleTitleMouseDown}>
+	<div
+		class="title-bar"
+		onmousedown={handleTitleMouseDown}
+		role="presentation"
+		onkeydown={() => {}}
+	>
 		<span class="title"
 			>Voice edit this page <small style="font-size: 0.7em; opacity: 0.8;"
 				>(Say "okay" to send)</small

@@ -1,11 +1,16 @@
 <!-- FILE: src/routes/svelteframe/_components/UserEditModal.svelte -->
 <script lang="ts">
-	import { createEventDispatcher } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import type { User } from '../lib/server/auth';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import FilePicker from './FilePicker.svelte';
 
 	export let user: User | null;
 	export let show = false;
+	export let decryptedEmails: Record<string, string> = {};
+	export let isSaving = false;
+	export let error: string | null = null;
 
 	const dispatch = createEventDispatcher();
 
@@ -14,85 +19,142 @@
 	let showFilePicker = false;
 	let isInitialized = false; // The flag to break the reactive loop.
 	let selectedPresetIndex = -1;
+	let isBackdropMouseDown = false;
 
 	// --- NEW: Define the Special Roles Configuration ---
 	interface PresetRole {
 		label: string;
 		path: string;
-		permission: 'R' | 'W' | 'D';
+		permission: 'R' | 'E' | 'W' | 'A' | 'D';
 		description: string;
+		group: string;
 	}
 
-	let PRESET_ROLES: PresetRole[] = [
+	const PRESET_ROLES_BASE: PresetRole[] = [
 		{
 			label: 'Super Administrator',
-			path: './',
-			permission: 'W',
-			description: 'Full write access to the entire project'
-		},
-		{
-			label: 'SvelteFrame Editor',
-			path: 'src/routes/svelteframe/',
-			permission: 'W',
-			description: 'Can access the SvelteFrame editor interface'
-		},
-		{
-			label: 'HTML Only Editor',
-			path: 'virtual:svelteframe/edit/html',
-			permission: 'W',
-			description: 'Can edit page text and structure but cannot modify scripts or styles.'
-		},
-		{
-			label: 'Script Property Editor',
-			path: 'virtual:svelteframe/edit/script-props',
-			permission: 'W',
-			description: 'Can change component properties (images, titles) but not logic.'
-		},
-		{
-			label: 'Style Editor',
-			path: 'virtual:svelteframe/edit/style',
-			permission: 'W',
-			description: 'Can access and modify CSS style blocks.'
+			path: '/',
+			permission: 'A',
+			description: 'Full administrative access to the entire project',
+			group: 'Administrative'
 		},
 		{
 			label: 'User Manager',
 			path: 'src/routes/svelteframe/useradmin/',
 			permission: 'W',
-			description: 'Can view and modify users'
+			description: 'Can view and modify users',
+			group: 'Administrative'
+		},
+		{
+			label: `${appName} Editor`,
+			path: 'src/routes/svelteframe/',
+			permission: 'W',
+			description: `Can access the ${appName} editor interface`,
+			group: 'Editors'
+		},
+		{
+			label: 'HTML Only Editor',
+			path: 'virtual:svelteframe/edit/html',
+			permission: 'W',
+			description: 'Can edit page text and structure but cannot modify scripts or styles.',
+			group: 'Editors'
+		},
+		{
+			label: 'Script Property Editor',
+			path: 'virtual:svelteframe/edit/script-props',
+			permission: 'W',
+			description: 'Can change component properties (images, titles) but not logic.',
+			group: 'Editors'
+		},
+		{
+			label: 'Style Editor',
+			path: 'virtual:svelteframe/edit/style',
+			permission: 'W',
+			description: 'Can access and modify CSS style blocks.',
+			group: 'Editors'
 		},
 		{
 			label: 'Site Manager',
 			path: 'static/',
 			permission: 'W',
-			description: 'Can upload, delete, and rename public site assets'
+			description: 'Can upload, delete, and rename public site assets',
+			group: 'Asset Management'
 		},
 		{
 			label: 'Documents Manager',
 			path: 'static/documents/',
 			permission: 'W',
-			description: 'Can upload, delete, and rename public documents'
+			description: 'Can upload, delete, and rename public documents',
+			group: 'Asset Management'
 		},
 		{
 			label: 'Image Manager',
 			path: 'static/images/',
 			permission: 'W',
-			description: 'Can upload, delete, and rename public images'
+			description: 'Can upload, delete, and rename public images',
+			group: 'Asset Management'
 		},
 		{
 			label: 'Portal Manager',
 			path: 'src/routes/svelteframe/portal/',
 			permission: 'W',
-			description: 'Can upload, delete, and rename files in restricted user Portal'
+			description: 'Can upload, delete, and rename files in restricted user Portal',
+			group: 'Portal'
 		},
 		{
 			label: 'Portal Restricted',
 			path: 'src/routes/svelteframe/portal/',
 			permission: 'D',
-			description: 'Deny access to the restricted user portal'
+			description: 'Deny access to the restricted user portal',
+			group: 'Portal'
+		},
+		{
+			label: 'MUDs Tracking',
+			path: 'src/routes/portal/muds/',
+			permission: 'W',
+			description: 'Access MUDs tracking and reporting',
+			group: 'Portal Add-ons'
 		}
 	];
 
+	let PRESET_ROLES: PresetRole[] = [];
+
+	// --- NEW: Dynamic Component Editor Discovery ---
+	const componentModules = import.meta.glob<string>('../../../lib/components/*.svelte', {
+		eager: true,
+		query: '?raw',
+		import: 'default'
+	});
+
+	const COMPONENT_ROLES: PresetRole[] = Object.entries(componentModules)
+		.map(([filePath, source]) => {
+			// Regex to find hasPermission(user, 'path', 'E')
+			const permMatch = source.match(
+				/hasPermission\s*\(\s*user\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]E['"]\s*\)/
+			);
+			if (!permMatch) return null;
+
+			const rolePath = permMatch[1];
+			const fileName = filePath.split('/').pop()?.replace('.svelte', '') || 'Unknown';
+
+			const adminLabelMatch = source.match(/data-admin-label="([^"]+)"/);
+			const label = adminLabelMatch ? adminLabelMatch[1] : `${fileName} Editor`;
+
+			const pMatch = source.match(/<p[^>]*>(.*?)<\/p>/);
+			const description = pMatch ? pMatch[1] : `Edit data utilized by the ${fileName} component.`;
+
+			return {
+				label,
+				path: rolePath,
+				permission: 'E' as const,
+				description,
+				group: 'Editors'
+			};
+		})
+		.filter((r): r is NonNullable<typeof r> => r !== null) as PresetRole[];
+
 	// --- NEW: Dynamic Portal Action Discovery ---
+
 	const dynamicModules = import.meta.glob<string>('$lib/portal-actions/*.svelte', {
 		eager: true,
 		query: '?raw',
@@ -100,38 +162,118 @@
 	});
 
 	const DYNAMIC_ROLES: PresetRole[] = Object.entries(dynamicModules).map(([path, source]) => {
-		const h3Match = source.match(/<h3>(.*?)<\/h3>/);
-		const pMatch = source.match(/<p>(.*?)<\/p>/);
-		const hrefMatch = source.match(/href="([^"]+)"/);
+		const adminLabelMatch = source.match(/data-admin-label="([^"]+)"/);
+		const adminPathMatch = source.match(/data-admin-path="([^"]+)"/);
+		const adminPermMatch = source.match(/data-admin-permission="([^"]+)"/);
+		const h3Match = source.match(/<h3[^>]*>(.*?)<\/h3>/);
+		const pMatch = source.match(/<p[^>]*>(.*?)<\/p>/);
+		const permMatch = source.match(
+			/hasPermission\s*\(\s*user\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([RWADE])['"]\s*\)/
+		);
 
-		const label = h3Match ? h3Match[1] : 'Unknown Action';
+		const label = adminLabelMatch ? adminLabelMatch[1] : h3Match ? h3Match[1] : 'Unknown Action';
 		const description = pMatch ? pMatch[1] : '';
-		let href = hrefMatch ? hrefMatch[1] : '';
 
-		// Ensure path starts with src/routes and ends with /
-		if (href.startsWith('/')) href = href.slice(1);
-		const fullPath = `src/routes/${href}${href.endsWith('/') ? '' : '/'}`;
+		let rolePath = '';
+		let permission: 'R' | 'E' | 'W' | 'A' | 'D' = 'W';
+
+		if (adminPathMatch) {
+			rolePath = adminPathMatch[1];
+			permission = (adminPermMatch ? adminPermMatch[1] : 'W') as any;
+		} else if (permMatch) {
+			rolePath = permMatch[1];
+			permission = permMatch[2] as 'R' | 'E' | 'W' | 'A' | 'D';
+		} else {
+			const hrefMatch = source.match(/href="([^"]+)"/);
+			let href = hrefMatch ? hrefMatch[1] : '';
+			if (href.startsWith('/')) href = href.slice(1);
+			rolePath = `src/routes/${href}${href.endsWith('/') ? '' : '/'}`;
+		}
 
 		return {
 			label,
-			path: fullPath,
-			permission: 'W' as const,
-			description
+			path: rolePath,
+			permission,
+			description,
+			group: 'Portal Add-ons'
 		};
 	});
 
-	// Append dynamic roles to preset roles
-	PRESET_ROLES = [...PRESET_ROLES, ...DYNAMIC_ROLES];
+	// --- Auth Sites: loaded from API on mount ---
+	let AUTH_SITE_ROLES: PresetRole[] = [];
+
+	async function loadAuthSites() {
+		try {
+			const resp = await fetch('/svelteframe/api/sso/sites');
+			if (resp.ok) {
+				const data = await resp.json();
+				AUTH_SITE_ROLES = (data.sites || []).map((site: any) => ({
+					label: site.name || site.id,
+					path: `site:${site.id}`,
+					permission: 'R',
+					description: `Grants access to ${site.name || site.id} (${site.domain})`,
+					group: 'External Sites'
+				}));
+				rebuildPresetRoles();
+			}
+		} catch (e) {
+			console.warn('[UserEditModal] Failed to load auth sites:', e);
+		}
+	}
+
+	function rebuildPresetRoles() {
+		const combinedRoles = [...PRESET_ROLES_BASE, ...COMPONENT_ROLES, ...DYNAMIC_ROLES, ...AUTH_SITE_ROLES];
+		const seenRoleKeys = new Set<string>();
+		PRESET_ROLES = combinedRoles.filter((role) => {
+			const key = `${role.label}:${role.path}:${role.permission}`;
+			if (seenRoleKeys.has(key)) return false;
+			seenRoleKeys.add(key);
+			return true;
+		});
+	}
+
+	// Initial build of PRESET_ROLES from base + discovered roles
+	rebuildPresetRoles();
+
+	// Load external auth site presets after mount
+	onMount(() => {
+		loadAuthSites();
+	});
+
+	$: groupedRoles = groupOrder.map((group) => ({
+		group,
+		roles: PRESET_ROLES.map((role, index) => ({ role, index })).filter(
+			(r) => r.role.group === group
+		)
+	}));
 
 	// --- NEW: Helper to identify if a path/permission combo matches a known role ---
 	function getRoleMatch(path: string, permission: string): PresetRole | undefined {
 		return PRESET_ROLES.find((r) => r.path === path && r.permission === permission);
 	}
 
+	// Helper to find a descriptive label for a path, regardless of permission level
+	function getRoleLabel(path: string, currentPermission: string): string {
+		const exactMatch = getRoleMatch(path, currentPermission);
+		if (exactMatch) return exactMatch.label;
+
+		// Try to find any preset that matches this path to get its friendly name
+		const pathMatch = PRESET_ROLES.find((r) => r.path === path);
+		if (pathMatch) return pathMatch.label;
+
+		return path;
+	}
+
 	// --- NEW: Helper to get the tooltip text ---
-	function getRoleTooltip(path: string, permission: string): string {
-		const role = getRoleMatch(path, permission);
-		return role ? `${role.label}: ${role.description}` : path;
+	function getRoleTooltip(path: string, currentPermission: string): string {
+		const exactMatch = getRoleMatch(path, currentPermission);
+		if (exactMatch) return `${exactMatch.label} (${path}): ${exactMatch.description}`;
+
+		// Try to find any preset that matches this path to get its friendly name and description
+		const pathMatch = PRESET_ROLES.find((r) => r.path === path);
+		if (pathMatch) return `${pathMatch.label} (${path}): ${pathMatch.description}`;
+
+		return path;
 	}
 
 	// --- NEW: Add Preset Logic ---
@@ -169,11 +311,13 @@
 	// This reactive block now correctly handles the state initialization.
 	$: {
 		if (show && !isInitialized) {
-			// This block now ONLY runs when the modal is opened (`show` is true)
-			// AND the state has not yet been initialized for this session.
 			if (user) {
 				// Editing an existing user: Deep clone for safe editing.
 				editableUser = JSON.parse(JSON.stringify(user));
+				// If we have a decrypted email, show that instead of the hash
+				if (decryptedEmails[user.username]) {
+					editableUser.username = decryptedEmails[user.username];
+				}
 				if (!editableUser.acl) editableUser.acl = [];
 				originalUsername = user.username;
 			} else {
@@ -181,11 +325,10 @@
 				editableUser = {
 					username: '',
 					displayName: '',
-					credentials: [],
 					acl: [],
-					verified: false
+					credentials: []
 				};
-				originalUsername = null;
+				originalUsername = '';
 			}
 			// Set the flag to true to prevent this block from ever running again
 			// until the modal is closed and re-opened.
@@ -221,14 +364,52 @@
 		showFilePicker = false;
 	}
 
+	let showNoPermsWarning = false;
+
 	function handleSubmit() {
+		// For new users only: warn if no permissions have been added
+		if (!originalUsername && (!editableUser.acl || editableUser.acl.length === 0)) {
+			showNoPermsWarning = true;
+			return;
+		}
 		dispatch('save', { user: editableUser, originalUsername });
+	}
+
+	function confirmSaveWithNoPerms() {
+		showNoPermsWarning = false;
+		dispatch('save', { user: editableUser, originalUsername });
+	}
+
+	$: isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editableUser?.username || '');
+
+	function handleResendInvitation() {
+		if (!isEmailValid) {
+			alert(`Error: Invalid email format: ${editableUser.username}`);
+			return;
+		}
+		dispatch('resend', {
+			username: originalUsername,
+			email: editableUser.username // Use the potentially modified email in the modal
+		});
 	}
 </script>
 
 {#if show}
-	<div class="modal-backdrop" on:click|self={() => dispatch('close')}>
-		<div class="modal-content" on:click|stopPropagation>
+	<div
+		class="modal-backdrop"
+		on:mousedown={(e) => e.target === e.currentTarget && (isBackdropMouseDown = true)}
+		on:mouseup={(e) => {
+			if (isBackdropMouseDown && e.target === e.currentTarget) dispatch('close');
+			isBackdropMouseDown = false;
+		}}
+		on:keydown={(e) => e.key === 'Escape' && dispatch('close')}
+		role="dialog"
+		aria-modal="true"
+		tabindex="-1"
+	>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<div class="modal-content" on:click|stopPropagation role="document">
 			<form on:submit|preventDefault={handleSubmit}>
 				<header>
 					<h2>{originalUsername ? 'Edit User' : 'Create New User'}</h2>
@@ -236,6 +417,13 @@
 				</header>
 
 				<div class="form-body">
+					{#if error}
+						<div class="error-alert">
+							<strong>Error:</strong>
+							{error}
+						</div>
+					{/if}
+
 					<section class="user-details">
 						<h3>Details</h3>
 						{#if editableUser?.encryptedData}
@@ -257,11 +445,16 @@
 
 						<label>
 							Display Name
-							<input type="text" bind:value={editableUser.displayName} required />
+							<input
+								type="text"
+								bind:value={editableUser.displayName}
+								required
+								disabled={isSaving}
+							/>
 						</label>
 						<label>
 							Email (Username)
-							<input type="email" bind:value={editableUser.username} required />
+							<input type="email" bind:value={editableUser.username} required disabled={isSaving} />
 						</label>
 					</section>
 
@@ -269,15 +462,17 @@
 						<h3>Permissions</h3>
 						<div class="acl-list">
 							{#if editableUser?.acl}
-								{#each editableUser.acl as acl, i (acl)}
+								{#each editableUser.acl as acl, i (i + '-' + acl.path)}
 									<div class="acl-entry">
 										<span class="acl-path" title={getRoleTooltip(acl.path, acl.permission)}>
-											{acl.path}
+											{getRoleLabel(acl.path, acl.permission)}
 										</span>
 										<div class="acl-perms">
 											<select bind:value={acl.permission}>
 												<option value="R">Read</option>
+												<option value="E">Editor</option>
 												<option value="W">Write</option>
+												<option value="A">Administrator</option>
 												<option value="D">Deny</option>
 											</select>
 										</div>
@@ -290,10 +485,19 @@
 						</div>
 
 						<div class="preset-section">
-							<select bind:value={selectedPresetIndex}>
+							<select bind:value={selectedPresetIndex} class="role-preset-select">
 								<option value={-1}>Select a Role...</option>
-								{#each PRESET_ROLES as role, i}
-									<option value={i}>{role.label}</option>
+								{#each groupedRoles as group}
+									{#if group.roles.length > 0}
+										<optgroup
+											label={group.group}
+											class="group-{group.group.toLowerCase().replace(/\s+/g, '-')}"
+										>
+											{#each group.roles as { role, index }}
+												<option value={index}>{role.label}</option>
+											{/each}
+										</optgroup>
+									{/if}
 								{/each}
 							</select>
 							<button
@@ -313,20 +517,52 @@
 				</div>
 
 				<footer>
-					{#if originalUsername}
+					{#if showNoPermsWarning}
+						<div class="no-perms-warning">
+							<p>
+								⚠️ <strong>No permissions assigned.</strong> Are you sure you wish to create a user
+								with no permissions? Make sure to click <em>Add Role</em> if you wish to add permissions.
+							</p>
+							<div class="no-perms-actions">
+								<button
+									type="button"
+									class="secondary"
+									on:click={() => (showNoPermsWarning = false)}>No, Add Permissions</button
+								>
+								<button type="button" class="confirm-anyway-btn" on:click={confirmSaveWithNoPerms}
+									>Yes, Save Anyway</button
+								>
+							</div>
+						</div>
+					{:else}
+						{#if originalUsername}
+							<button
+								type="button"
+								class="resend-invitation-btn"
+								on:click={handleResendInvitation}
+								disabled={isSaving || !isEmailValid}
+								title={isEmailValid ? '' : 'Invalid email format'}
+							>
+								Resend Invitation
+							</button>
+							<span class="flex-spacer"></span>
+						{/if}
 						<button
 							type="button"
-							class="resend-invitation-btn"
-							on:click={() => dispatch('resend', { username: originalUsername })}
+							class="secondary"
+							on:click={() => dispatch('close')}
+							disabled={isSaving}
 						>
-							Resend Invitation
+							Cancel
 						</button>
-						<span class="flex-spacer"></span>
+						<button type="submit" disabled={isSaving}>
+							{#if isSaving}
+								Saving...
+							{:else}
+								Save Changes
+							{/if}
+						</button>
 					{/if}
-					<button type="button" class="secondary" on:click={() => dispatch('close')}>
-						Cancel
-					</button>
-					<button type="submit">Save Changes</button>
 				</footer>
 			</form>
 		</div>
@@ -334,10 +570,21 @@
 {/if}
 
 {#if showFilePicker}
-	<FilePicker on:close={() => (showFilePicker = false)} on:select={handleFileSelect} />
+	<FilePicker {user} on:close={() => (showFilePicker = false)} on:select={handleFileSelect} />
 {/if}
 
 <style>
+	.error-alert {
+		grid-column: 1 / -1;
+		background-color: #fff5f5;
+		color: #c53030;
+		padding: 1rem;
+		border-radius: 6px;
+		border-left: 5px solid #c53030;
+		font-size: 0.95rem;
+		margin-bottom: 0.5rem;
+	}
+
 	.modal-backdrop {
 		position: fixed;
 		top: 0;
@@ -428,6 +675,11 @@
 		padding: 10px;
 		border-radius: 4px;
 	}
+	input:disabled,
+	select:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
 	input:focus,
 	select:focus {
 		border-color: #80bdff;
@@ -474,6 +726,11 @@
 	.add-btn {
 		background-color: #28a745;
 	}
+	.add-btn:disabled,
+	.remove-btn:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
 	.preset-section {
 		display: flex;
 		gap: 0.5rem;
@@ -492,10 +749,70 @@
 		padding: 8px 16px;
 		cursor: pointer;
 		font-weight: bold;
+		white-space: nowrap;
+	}
+
+	@media (max-width: 600px) {
+		.acl-entry {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0.25rem;
+			padding: 0.5rem;
+			background: var(--sp-bg-header);
+			border-radius: 8px;
+		}
+		.acl-path {
+			font-size: 0.7rem;
+			padding: 6px;
+		}
+		.acl-perms select {
+			font-size: 0.8rem;
+			padding: 6px;
+			width: 100%;
+		}
+		.preset-section {
+			flex-direction: column;
+		}
+		.preset-add-btn {
+			width: 100%;
+		}
 	}
 	.preset-add-btn:disabled {
 		background-color: #ccc;
 		cursor: not-allowed;
+	}
+
+	/* Group Color Coding */
+	.role-preset-select optgroup {
+		font-weight: bold;
+		font-style: italic;
+	}
+
+	.role-preset-select .group-administrative {
+		background-color: #f8d7da; /* Light Red */
+		color: #721c24;
+	}
+	.role-preset-select .group-editors {
+		background-color: #fff3cd; /* Light Yellow */
+		color: #856404;
+	}
+	.role-preset-select .group-asset-management {
+		background-color: #d1ecf1; /* Light Blue */
+		color: #0c5460;
+	}
+	.role-preset-select .group-portal {
+		background-color: #d4edda; /* Light Green */
+		color: #155724;
+	}
+	.role-preset-select .group-portal-add-ons {
+		background-color: #e2e3e5; /* Light Grey/Lavender */
+		color: #383d41;
+	}
+
+	/* Reset option colors within groups for readability if needed */
+	.role-preset-select option {
+		background-color: var(--sp-bg-input);
+		color: var(--sp-text-main);
 	}
 	footer {
 		border-top: 1px solid var(--sp-border-main);
@@ -520,6 +837,11 @@
 	footer button[type='submit'] {
 		background-color: var(--sp-color-accent);
 		color: white;
+	}
+	footer button[type='submit']:disabled {
+		background-color: #6b7280;
+		opacity: 0.6;
+		cursor: not-allowed;
 	}
 	.encryption-notice {
 		background-color: #e7f5ff;
@@ -555,5 +877,34 @@
 	}
 	.flex-spacer {
 		flex-grow: 1;
+	}
+	.no-perms-warning {
+		width: 100%;
+		background-color: #fff3cd;
+		border: 1px solid #ffc107;
+		color: #664d03;
+		padding: 0.75rem 1rem;
+		border-radius: 4px;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	.no-perms-warning p {
+		margin: 0;
+		line-height: 1.4;
+	}
+	.no-perms-actions {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
+	}
+	.confirm-anyway-btn {
+		background-color: #dc3545;
+		color: white;
+		border: none;
+		border-radius: 4px;
+		padding: 8px 16px;
+		cursor: pointer;
+		font-weight: bold;
 	}
 </style>

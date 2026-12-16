@@ -6,7 +6,7 @@
   and props passed to the component.
 -->
 <script>
-  import HeroStatic from '$lib/components/HeroStatic.svelte';
+  import HeroStatic from '$routes/svelteframe/_pubcomponents/HeroStatic.svelte';
 </script>
 
 <HeroStatic />

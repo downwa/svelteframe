@@ -1,12 +1,15 @@
-<!-- src/lib/components/HeroStatic.svelte -->
+<!-- src/routes/svelteframe/_pubcomponents/HeroStatic.svelte -->
 <script lang="ts">
 	// --- Script section remains unchanged ---
 	import { onMount, onDestroy } from 'svelte';
 	import type { HeroSlide, ImageSource } from '../_pubcomponents/Hero.types';
+	import { headerTheme } from '$lib/headerThemeStore';
 
 	// --- Props ---
 	export let slides: HeroSlide[] = [];
 	export let staticHeadingText: string = '';
+	export let height: string = '20vh';
+	export let imageVerticalPosition: string = 'center';
 
 	//import placeholderImage from '../lib/assets/images/placeholder-image.svg';
 	// Create a constant containing the SVG markup as a string
@@ -101,6 +104,14 @@
 	$: if (currentSlide && windowWidth > 0) {
 		// Pass the current image (which might be the previous actual image or placeholder)
 		updateDisplayedImage(currentSlide, windowWidth, displayedBgImage);
+	}
+
+	// Reactive block to update the header theme
+	$: if (currentSlide?.theme) {
+		headerTheme.set(currentSlide.theme);
+	} else if (currentSlide) {
+		// Default to 'dark' (white icons) for all Hero components
+		headerTheme.set('dark');
 	}
 
 	// --- Logic ---
@@ -245,31 +256,44 @@
 				// Initial load, no previous image to pass explicitly
 				updateDisplayedImage(currentSlide, windowWidth, '');
 			}
-		}
-	});
 
-	onDestroy(() => {
-		clearPlaceholderTimer(); // Clear timer on destroy
-		if (resizeObserver) {
-			resizeObserver.disconnect();
-		}
-		// Remove listener if it was used
-		if (handleResizeFn) {
-			window.removeEventListener('resize', handleResizeFn);
-		}
+			// Return cleanup function
+			return () => {
+				// Cleanup observers and listeners
+				if (resizeObserver) {
+					resizeObserver.disconnect();
+					resizeObserver = null;
+				}
+				if (handleResizeFn) {
+					window.removeEventListener('resize', handleResizeFn);
+					handleResizeFn = null;
+				}
 
-		// Cleanup image loader
-		if (imageLoader) {
-			imageLoader.onload = null;
-			imageLoader.onerror = null;
+				// Cleanup timers and loaders
+				try {
+					clearPlaceholderTimer();
+					if (imageLoader) {
+						imageLoader.onload = null;
+						imageLoader.onerror = null;
+						imageLoader = null;
+					}
+					loadingSrc = null;
+				} catch (e) {
+					console.warn('[HeroStatic] Error in cleanup:', e);
+				}
+			};
 		}
-		loadingSrc = null;
 	});
 </script>
 
 <div data-sp-component="HeroStatic">
 	{#if currentSlide}
-		<section class="hero-static-container" aria-labelledby="hero-static-heading">
+		<section 
+			class="hero-static-container" 
+			aria-labelledby="hero-static-heading"
+			style:min-height={height}
+			style="--hero-v-pos: {imageVerticalPosition}"
+		>
 			<div
 				class="background-image-container"
 				style="background-image: {displayedBgImage ? `url('${displayedBgImage}')` : 'none'};"
@@ -295,7 +319,11 @@
 		</section>
 	{:else}
 		<!-- Fallback when no slide data -->
-		<section class="hero-static-container hero-static-empty">
+		<section 
+			class="hero-static-container hero-static-empty"
+			style:min-height={height}
+			style="--hero-v-pos: {imageVerticalPosition}"
+		>
 			<div
 				class="background-image-container"
 				style="background-image: none;"
@@ -315,8 +343,8 @@
 	/* ... other styles ... */
 	.hero-static-container {
 		position: relative;
-		min-height: 20vh; /* Adjust as needed */
-		padding-top: 70px; /* Match header height */
+		min-height: 20vh; /* Fallback */
+		padding-top: 84px; /* Exact match for Header.svelte */
 		box-sizing: border-box;
 		overflow: hidden;
 		display: flex;
@@ -324,8 +352,8 @@
 		align-items: center;
 		justify-content: center;
 		color: #ffffff;
-		/* Ensure background color is set for initial state */
-		background-color: #182338;
+		/* Use white background to prevent black bars during navigation/loading */
+		background-color: #fff;
 	}
 
 	.hero-static-empty {
@@ -341,7 +369,7 @@
 		height: 100%;
 		z-index: 1;
 		background-size: cover;
-		background-position: center center;
+		background-position: center var(--hero-v-pos, center);
 		/* Ensure background color shows if image is 'none' */
 		background-color: transparent; /* Or inherit from parent */
 		transition: background-image 0.3s ease-in-out;
@@ -415,7 +443,7 @@
 	@media (max-width: 767px) {
 		.hero-static-container {
 			min-height: 35vh;
-			padding-top: 60px; /* Mobile header height */
+			padding-top: 84px; /* Consistent with desktop */
 		}
 		.hero-content-positioner {
 			padding: 3rem 1rem;

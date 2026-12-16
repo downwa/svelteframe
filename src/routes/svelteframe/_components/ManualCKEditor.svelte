@@ -94,10 +94,18 @@
 
 			let finalHtml = modified ? doc.body.innerHTML : html;
 
+			const preUnquote = finalHtml;
 			// Remove quotes from attributes that are exactly wrapped in {}
 			// e.g. alt="{foo.bar}" -> alt={foo.bar}
 			// But keep alt="foo {bar}"
 			finalHtml = finalHtml.replace(/(\s+[\w-:]+)="\{([^"]*)\}"/g, '$1={$2}');
+
+			if (preUnquote !== finalHtml) {
+				console.log('[ManualCKEditor] Unquoted attributes:', {
+					before: preUnquote,
+					after: finalHtml
+				});
+			}
 
 			return finalHtml;
 		} catch (e) {
@@ -315,7 +323,7 @@
 			.then((instance) => {
 				editorInstance = instance;
 
-				editorInstance.model.document.on('change:data', (evt, batch) => {
+				editorInstance.model.document.on('change:data', (evt: any, batch: any) => {
 					const rawData = editorInstance.getData();
 					const processedData = postprocessData(rawData);
 					// Only update if different?
@@ -325,9 +333,10 @@
 					// batch.isTransparent is true for initial load and normalization
 					// We only want to notify the parent of a change if it's a real user action
 					if (!batch.isTransparent) {
+						// console.log('[ManualCKEditor] Dispatching change with data length:', data.length);
 						dispatch('change');
 					} else {
-						console.log('[ManualCKEditor] Batch is transparent, not dispatching change');
+						// console.log('[ManualCKEditor] Batch is transparent, not dispatching change');
 					}
 				});
 

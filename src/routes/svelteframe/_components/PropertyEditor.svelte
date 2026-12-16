@@ -216,7 +216,6 @@
 	let menuY = 0;
 
 	let filePickerBasePath = '';
-	let filePickerRestrictTo = '';
 
 	function handleFileRequest(e: CustomEvent) {
 		const { obj, key } = e.detail;
@@ -380,7 +379,6 @@
 			type={filePickerType}
 			initialPath={initialFilePickerPath}
 			basePath={filePickerBasePath}
-			restrictTo={filePickerRestrictTo}
 			{user}
 		/>
 	</FloatingToolWindow>
@@ -432,7 +430,7 @@
 					{:else}
 						<EditPropertyTree
 							{selectedObject}
-							{permissions}
+							scriptProps={workingProps}
 							on:change={notifyChange}
 							on:fileRequest={handleFileRequest}
 							on:navigatetoprop={handleNavigate}

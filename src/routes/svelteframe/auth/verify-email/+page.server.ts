@@ -1,36 +1,37 @@
 // FILE: src/routes/svelteframe/auth/verify-email/+page.server.ts
-import { error, redirect } from '@sveltejs/kit';
-import { promises as fs } from 'fs';
-import crypto from 'crypto'; // Import the crypto module
+import { error, redirect, fail } from '@sveltejs/kit';
+import crypto from 'crypto';
 import {
   getUserByUsername,
   saveUser,
   listUserFiles,
   type User,
 } from '$routes/svelteframe/lib/server/auth';
-import { debugLog } from '$routes/svelteframe/lib/server/debug';
-import type { PageServerLoad } from './$types';
+import { debugLog } from '$routes/svelteframe/lib/debug';
+import type { PageServerLoad, Actions } from './$types';
+import { env } from '$env/dynamic/private';
 
 const TOKEN_EXPIRATION_MS = 120 * 60 * 60 * 1000; // 120 hours
 
-export const load: PageServerLoad = async ({ url, cookies }) => {
+async function findUserByToken(token: string) {
+  const { active } = await listUserFiles();
+  for (const file of active) {
+    const username = file.replace('.json', '');
+    const user = await getUserByUsername(username);
+    if (user?.verificationToken === token) {
+      return user;
+    }
+  }
+  return null;
+}
+
+export const load: PageServerLoad = async ({ url }) => {
   const token = url.searchParams.get('token');
   if (!token) {
     throw error(400, 'Verification token is missing.');
   }
 
-  const { active } = await listUserFiles();
-
-  let foundUser: User | null = null;
-  for (const file of active) {
-    const username = file.replace('.json', '');
-    const user = await getUserByUsername(username);
-    if (user?.verificationToken === token) {
-      foundUser = user;
-      break;
-    }
-  }
-
+  const foundUser = await findUserByToken(token);
   if (!foundUser) {
     throw error(404, 'Invalid or expired verification token.');
   }
@@ -39,77 +40,104 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
     throw error(400, 'Verification token has expired. Please request a new one.');
   }
 
-  // --- FIX: Handle Link Pre-fetching (Idempotency with Grace Period) ---
-  const GRACE_PERIOD_MS = 10 * 60 * 1000; // 10 minutes
-
-  if (foundUser.tokenConsumedTimestamp) {
-    // Token has already been used. Check if it's within the grace period.
-    const timeSinceConsumed = Date.now() - foundUser.tokenConsumedTimestamp;
-    debugLog(`Token reused. Time since first consumption: ${timeSinceConsumed}ms. Grace period: ${GRACE_PERIOD_MS}ms`);
-
-    if (timeSinceConsumed < GRACE_PERIOD_MS) {
-      debugLog('Token reused within grace period (likely pre-fetch). Allowing.');
-      // Proceed to generate ticket and redirect (idempotent success)
-    } else {
-      throw error(400, 'Verification token has already been used.');
-    }
-  } else {
-    // First time using this token. Mark as consumed.
-    foundUser.verified = true;
-    foundUser.tokenConsumedTimestamp = Date.now();
-    // DO NOT delete verificationToken yet, so we can find the user during grace period.
-    // delete foundUser.verificationToken; 
-    // delete foundUser.tokenTimestamp;
-    debugLog('Verifying user and starting grace period.');
-  }
-
-  // --- FIX: Race Condition / Stability ---
-  // If we are within the grace period, REUSE the existing session token if it's still valid.
-  // This prevents a pre-fetch from rotating the token right before/after the user clicks,
-  // which would invalidate the user's cookie.
-
-  let sessionToken = foundUser.registrationSessionToken;
-  const SESSION_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes match generate-options
-
-  let shouldSave = false;
-
-  if (
-    !sessionToken ||
-    !foundUser.registrationSessionTimestamp ||
-    (Date.now() - foundUser.registrationSessionTimestamp > SESSION_TIMEOUT_MS)
-  ) {
-    // Generate new token if missing or expired
-    sessionToken = crypto.randomBytes(32).toString('hex');
-    foundUser.registrationSessionToken = sessionToken;
-    foundUser.registrationSessionTimestamp = Date.now();
-    shouldSave = true;
-    debugLog('Generated NEW session token for verified user.');
-  } else {
-    debugLog('Reusing EXISTING session token for verified user (Grace Period).');
-  }
-
-  if (shouldSave) {
-    await saveUser(foundUser);
-  }
-
-  // --- FIX: Issue a cookie containing BOTH the username and the secret token ---
-  const ticketPayload = JSON.stringify({
+  return {
     username: foundUser.username,
-    token: sessionToken,
-  });
-  cookies.set('registration-ticket', ticketPayload, {
-    path: '/',
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    maxAge: 60 * 15, // Ticket is valid for 15 minutes
+    email: foundUser.email ?? null,
+    token
+  };
+};
+
+async function verifyTurnstile(token: string | null) {
+  if (!token) return false;
+  const form = new URLSearchParams();
+  form.set('secret', env.TURNSTILE_SECRET_KEY || '');
+  form.set('response', token);
+
+  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+    method: 'POST',
+    body: form
   });
 
-  // --- FIX: Redirect to the registration page, not the login page. ---
-  throw redirect(
-    303,
-    `/svelteframe/auth/register?username=${encodeURIComponent(
-      foundUser.username,
-    )}&verified=true`,
-  );
+  if (!res.ok) return false;
+  const data = (await res.json()) as { success: boolean };
+  return data.success;
+}
+
+export const actions: Actions = {
+  default: async ({ request, url, cookies }) => {
+    const formData = await request.formData();
+    const token = formData.get('token') as string;
+    const turnstileToken = formData.get('turnstileToken') as string | null;
+
+    if (!token) {
+      return fail(400, { error: 'Token is missing.' });
+    }
+
+    // Verify Turnstile
+    const isHuman = await verifyTurnstile(turnstileToken);
+    if (!isHuman) {
+      return fail(400, { error: 'Human verification failed. Please try the checkbox again.' });
+    }
+
+    const foundUser = await findUserByToken(token);
+    if (!foundUser) {
+      return fail(404, { error: 'Invalid or expired verification token.' });
+    }
+
+    // --- Verification Logic ---
+    const GRACE_PERIOD_MS = 10 * 60 * 1000; // 10 minutes
+
+    if (foundUser.tokenConsumedTimestamp) {
+      const timeSinceConsumed = Date.now() - foundUser.tokenConsumedTimestamp;
+      // Only block if the user is ALREADY verified. If they are Unverified,
+      // it means a previous attempt failed or a scanner hit it without completing.
+      if (foundUser.verified && timeSinceConsumed >= GRACE_PERIOD_MS) {
+        return fail(400, { error: 'Verification token has already been used.' });
+      }
+      debugLog('Token reused within grace period or user not yet verified.');
+    }
+
+    if (!foundUser.verified) {
+      foundUser.verified = true;
+      foundUser.status = 'Verified';
+      foundUser.tokenConsumedTimestamp = Date.now();
+      await saveUser(foundUser); // MANDATORY SAVE: Ensure status is persisted immediately
+      debugLog('Verifying user and starting grace period.');
+    }
+
+    // --- Session Setup ---
+    let sessionToken = foundUser.registrationSessionToken;
+    const SESSION_TIMEOUT_MS = 15 * 60 * 1000;
+
+    if (
+      !sessionToken ||
+      !foundUser.registrationSessionTimestamp ||
+      (Date.now() - foundUser.registrationSessionTimestamp > SESSION_TIMEOUT_MS)
+    ) {
+      sessionToken = crypto.randomBytes(32).toString('hex');
+      foundUser.registrationSessionToken = sessionToken;
+      foundUser.registrationSessionTimestamp = Date.now();
+      await saveUser(foundUser);
+      debugLog('Generated NEW session token.');
+    }
+
+    // Issue ticket cookie
+    const ticketPayload = JSON.stringify({
+      username: foundUser.username,
+      token: sessionToken,
+      email: foundUser.email ?? null,
+    });
+    cookies.set('registration-ticket', ticketPayload, {
+      path: '/',
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 60 * 15,
+    });
+
+    throw redirect(
+      303,
+      `/svelteframe/auth/register?username=${encodeURIComponent(foundUser.username)}&verified=true`
+    );
+  }
 };

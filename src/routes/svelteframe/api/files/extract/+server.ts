@@ -50,11 +50,11 @@ function getSelector(el: HTMLElement | null): string {
 
     const parent = currentEl.parentNode as HTMLElement;
     if (parent && parent.nodeType === 1 && parent.childNodes) {
-      const siblings = parent.childNodes.filter(
+      const siblings = Array.from(parent.childNodes).filter(
         (node: Node): node is HTMLElement => node.nodeType === 1,
       );
       const sameTagSiblings = siblings.filter(
-        (sibling) => sibling.tagName === currentEl.tagName,
+        (sibling) => sibling.tagName === currentEl!.tagName,
       );
 
       if (sameTagSiblings.length > 1) {
@@ -71,7 +71,7 @@ function getSelector(el: HTMLElement | null): string {
   return path.join(' > ');
 }
 
-export const POST: RequestHandler = async ({ request }) => {
+export const POST: RequestHandler = async ({ request }: any) => {
   try {
     const { filePath, selector } = await request.json();
     const content = await readFile(join(process.cwd(), filePath), 'utf-8');
@@ -104,7 +104,7 @@ export const POST: RequestHandler = async ({ request }) => {
         'p, h1, h2, h3, h4, h5, h6, div, li, td, th, section, article';
       const allContainerTags = root.querySelectorAll(containerSelector);
 
-      const firstInnermostSubstantiveTag = allContainerTags.find((tag) => {
+      const firstInnermostSubstantiveTag = allContainerTags.find((tag: any) => {
         const hasContent =
           tag.innerText.trim() !== '' || tag.querySelector('img');
         const isInnermost = tag.querySelector(containerSelector) === null;

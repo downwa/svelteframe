@@ -9,7 +9,7 @@ import {
   saveEncryptedData,
 } from '$routes/svelteframe/lib/server/auth';
 import { saveKeyWrapper } from '$routes/svelteframe/lib/server/key-wrappers';
-import { debugLog, debugError } from '$routes/svelteframe/lib/server/debug';
+import { debugLog, debugError } from '$routes/svelteframe/lib/debug';
 
 export async function POST({ request, cookies }) {
   debugLog('Received request at /verify-registration endpoint.');
@@ -60,7 +60,7 @@ export async function POST({ request, cookies }) {
       expectedOrigin: env.ORIGIN,
       expectedRPID: env.RPID,
       requireUserVerification: true,
-      extensions: ['prf'],
+      // extensions: ['prf'], // Not a valid property for verifyRegistrationResponse
     });
 
     const { verified, registrationInfo } = verification;

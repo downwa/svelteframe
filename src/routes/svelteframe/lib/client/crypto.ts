@@ -17,6 +17,7 @@ function bufferToBase64(buffer: Uint8Array | ArrayBuffer): string {
  * Helper to convert Base64 to Uint8Array (browser-compatible).
  */
 export function base64ToBuffer(base64: string): Uint8Array {
+    if (!base64) return new Uint8Array(0);
     // Replace URL-safe characters with standard Base64 characters
     let standardBase64 = base64.replace(/-/g, '+').replace(/_/g, '/');
 
@@ -299,32 +300,49 @@ export async function encryptData(key: CryptoKey, data: object): Promise<string>
  * Decrypts a data object using the MEK.
  * 
  * @param key - The Master Encryption Key
- * @param encryptedData - The Base64 string OR Uint8Array (IV + Ciphertext)
+ * @param encryptedData - The Base64 string OR Uint8Array (IV + Ciphertext OR just Ciphertext if ivBase64 provided)
+ * @param ivBase64 - Optional separate Base64 IV (if not provided, first 12 bytes of data are used as IV)
  * @returns The decrypted JSON object
  */
-export async function decryptData<T>(key: CryptoKey, encryptedData: string | Uint8Array): Promise<T> {
-    let combined: Uint8Array;
+export async function decryptData<T>(
+    key: CryptoKey,
+    encryptedData: string | Uint8Array,
+    ivBase64?: string
+): Promise<T> {
+    let iv: Uint8Array;
+    let ciphertext: Uint8Array;
 
-    if (typeof encryptedData === 'string') {
-        combined = base64ToBuffer(encryptedData);
+    if (ivBase64) {
+        iv = base64ToBuffer(ivBase64);
+        ciphertext = typeof encryptedData === 'string' ? base64ToBuffer(encryptedData) : encryptedData;
     } else {
-        combined = encryptedData;
+        const combined = typeof encryptedData === 'string' ? base64ToBuffer(encryptedData) : encryptedData;
+        iv = combined.slice(0, 12);
+        ciphertext = combined.slice(12);
     }
 
-    // Extract the IV (first 12 bytes) and the ciphertext
-    const iv = combined.slice(0, 12);
-    const ciphertext = combined.slice(12);
+    try {
+        const decryptedData = await window.crypto.subtle.decrypt(
+            {
+                name: 'AES-GCM',
+                iv: iv as BufferSource,
+            },
+            key,
+            ciphertext as BufferSource
+        );
 
-    const decryptedData = await window.crypto.subtle.decrypt(
-        {
-            name: 'AES-GCM',
-            iv: iv,
-        },
-        key,
-        ciphertext
-    );
-
-    return JSON.parse(new TextDecoder().decode(decryptedData));
+        const decoded = new TextDecoder().decode(decryptedData);
+        return JSON.parse(decoded);
+    } catch (e: any) {
+        console.error('[crypto.ts] Decryption failed:', {
+            error: e.name || e.message,
+            ivLength: iv.length,
+            ciphertextLength: ciphertext.length,
+            keyAlgorithm: key.algorithm.name,
+            keyUsage: key.usages
+        });
+        throw e;
+    }
 }
 
 // ============================================================================

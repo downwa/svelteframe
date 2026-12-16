@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount, tick, setContext } from 'svelte';
 	import { page } from '$app/stores';
-	import { debugLog, debugError } from '$routes/svelteframe/lib/server/debug';
+	import { debugLog, debugError } from '$routes/svelteframe/lib/debug';
 	import ComponentWrapper from './ComponentWrapper.svelte';
-	import Footer from '$lib/components/Footer.svelte';
+
+	let FooterComponent: any = null;
 
 	export let data;
 
@@ -21,15 +22,20 @@
 	async function loadComponent(importPath: string) {
 		try {
 			// Convert $lib or src/lib to absolute path for dynamic import
-			// We can't actually do dynamic imports from arbitrary variables in Vite easily
-			// unless they are relative to the root or follow a pattern.
-			// However, since we are in the same app, we might get away with it if valid.
-			// Best bet: use the same logic as the existing preview: /src/routes/svelteframe/preview/[...path]
-			/*
-                const module = await import(\`/\${componentPath}\`);
-            */
-			// Adjust path to start with /src/ if needed
 			let cleanPath = importPath.replace(/^\$lib\//, 'src/lib/');
+
+			// Handle relative imports
+			if (importPath.startsWith('./') || importPath.startsWith('../')) {
+				const currentDir = data.filePath.substring(0, data.filePath.lastIndexOf('/'));
+				if (importPath.startsWith('./')) {
+					cleanPath = currentDir + '/' + importPath.substring(2);
+				} else if (importPath.startsWith('../')) {
+					const segments = currentDir.split('/');
+					segments.pop(); // Go up one level
+					cleanPath = segments.join('/') + '/' + importPath.substring(3);
+				}
+			}
+
 			if (!cleanPath.startsWith('/')) cleanPath = '/' + cleanPath;
 			cleanPath = cleanPath.replace('//', '/');
 
@@ -81,11 +87,31 @@
 				});
 			}
 
+			// Capture imported objects (like newsData) so they can be resolved in props
+			if (parsedData.importedObjects) {
+				parsedData.importedObjects.forEach((obj: any) => {
+					try {
+						pageVariables[obj.name] = JSON.parse(obj.value);
+					} catch (e) {
+						console.warn(`Failed to parse imported object ${obj.name}`, e);
+					}
+				});
+			}
+
 			components = parsedData.template || [];
 		} catch (e: any) {
 			errorMsg = e.message;
 		} finally {
 			isLoading = false;
+		}
+
+		// Dynamically load Footer if it exists
+		try {
+			const footerPath = '/src/lib/components/Footer.svelte';
+			const mod = await import(/* @vite-ignore */ footerPath);
+			FooterComponent = mod.default;
+		} catch (_) {
+			/* Footer.svelte not present — skip */
 		}
 	}
 
@@ -184,6 +210,9 @@
 				highlightRect = null;
 			}
 		} else if (event.data.type === 'svelteframe_SELECT_OBJECT') {
+			if (event.data.id === null && selectedId !== null) {
+				console.log('[FullPage] Clearing selection (received null ID via SELECT_OBJECT)');
+			}
 			selectedId = event.data.id;
 			secondaryId = event.data.parentId || null;
 			updateHighlightRect();
@@ -191,8 +220,6 @@
 			// Highlight element based on start/end position
 			// Note: Scrolling is disabled to prevent parent page from scrolling
 			const { start, end } = event.data;
-
-			console.log('[Fullpage] Received SCROLL_TO_SEGMENT:', start, end);
 
 			// Find clickable/interactive elements first (these are more likely to have IDs)
 			let targetElement: HTMLElement | null = null;
@@ -303,242 +330,67 @@
 		return [];
 	}
 
-	function normalizeHtml(html: string): string {
-		return html
-			.replace(/\s*class="[^"]*"\s*/g, ' ')
-			.replace(/\s*data-sp-[^=]+="[^"]*"\s*/g, ' ')
-			.replace(/\s*s-[a-zA-Z0-9_-]+\s*/g, ' ')
-			.replace(/>\s+</g, '><')
-			.replace(/\s+/g, ' ')
-			.trim();
-	}
-
-	function aggressiveNormalize(html: string): string {
-		return html
-			.replace(/<([a-zA-Z0-9]+)[^>]*>/g, '<$1>') // Strip all attributes
-			.replace(/<\/([a-zA-Z0-9]+)>/g, '</$1>')
-			.replace(/>\s+/g, '>') // Strip whitespace after tags
-			.replace(/\s+</g, '<') // Strip whitespace before tags
-			.replace(/\s+/g, ' ')
-			.trim();
-	}
-
-	function findBestSegmentForClick(
-		clickX: number,
-		clickY: number,
-		compWrapper: HTMLElement,
-		segments: any[]
-	): any {
-		console.log(
-			'[FullPage] Scanning for best segment in segments=',
-			segments,
-			'at',
-			clickX,
-			clickY
-		);
-		const candidates: any[] = [];
-
-		const htmlSegments = segments.filter((s) => s.type === 'html' && !s.isWrapper);
-		let allElements = compWrapper?.querySelectorAll
-			? compWrapper.querySelectorAll('*')
-			: [compWrapper];
-
-		if (allElements.length === 0) {
-			console.log('[FullPage] No elements found in compWrapper');
-			allElements = [compWrapper];
-		}
-		for (const el of allElements) {
-			if (!el.getBoundingClientRect) {
-				console.warn('[FullPage] Element has no getBoundingClientRect', el);
-				continue;
-			}
-			const rect = el.getBoundingClientRect();
-			if (
-				clickX >= rect.left &&
-				clickX <= rect.right &&
-				clickY >= rect.top &&
-				clickY <= rect.bottom
-			) {
-				const elHtmlNorm = normalizeHtml(el.outerHTML);
-				const elText = el.textContent?.trim();
-				console.log(
-					'[FullPage] Searching for best segment for click at',
-					clickX,
-					clickY,
-					'element:',
-					el,
-					elHtmlNorm,
-					elText
-				);
-
-				for (const seg of htmlSegments) {
-					const segNorm = normalizeHtml(seg.content || '');
-					const segPlain = (seg.content || '').replace(/<[^>]+>/g, '').trim();
-
-					let score = 0;
-					if (segNorm && elHtmlNorm === segNorm) score = 100;
-					else if (segNorm && segNorm.includes(elHtmlNorm)) score = 50;
-					else if (segPlain && elText === segPlain) score = 10;
-					else {
-						// Fallback: Aggressive normalization (strip attributes)
-						const elAgg = aggressiveNormalize(el.outerHTML);
-						const segAgg = aggressiveNormalize(seg.content || '');
-						if (segAgg.includes(elAgg)) score = 5;
-
-						if (seg.id.includes('08a9')) {
-							console.log('elAgg', elAgg);
-							console.log('segAgg', segAgg);
-							console.log('[FullPage] Segment 08a9:', seg.content);
-						}
-					}
-
-					console.log(
-						`[FullPage] Segment ${seg.id.substring(0, 4)} Score: ${score} (Aggressive match: ${score === 5})`
-					);
-
-					if (score > 0) {
-						// Calculate DOM depth
-						let domDepth = 0;
-						let curr = el;
-						while (curr !== compWrapper && curr.parentElement) {
-							domDepth++;
-							curr = curr.parentElement;
-						}
-
-						console.log(
-							`  - Match Found! Segment ID: ${seg.id.substring(0, 8)}... Score: ${score} Preview: "${seg.preview}" (DomDepth: ${domDepth}, SegDepth: ${seg.depth})`
-						);
-						candidates.push({
-							segment: seg,
-							element: el,
-							depth: seg.depth || 0,
-							domDepth,
-							score
-						});
-					}
-				}
-			}
-		}
-
-		if (candidates.length > 0) {
-			// Sort by:
-			// 1. Score DESC (Exact match always wins)
-			// 2. DOM Depth DESC (Inner-most DOM element)
-			// 3. Segment Depth DESC (Inner-most segment)
-			candidates.sort((a, b) => b.score - a.score || b.domDepth - a.domDepth || b.depth - a.depth);
-			const winner = candidates[0];
-			console.log(
-				'[FullPage] Scored candidates:',
-				candidates.map((c) => ({
-					id: c.segment.id,
-					score: c.score,
-					depth: c.depth,
-					domDepth: c.domDepth
-				}))
-			);
-			console.log(
-				'[FullPage] Coordinate scan Winner:',
-				winner.segment.id,
-				'HTML:',
-				winner.element.outerHTML.substring(0, 150) + '...'
-			);
-			return winner.segment;
-		}
-		return null;
-	}
-
+	/**
+	 * Simplified click handler: Walk up DOM from click target to find nearest data-sp-id.
+	 * This works because the preprocessor injects data-sp-id on every HTML element at compile time.
+	 */
 	async function handleClick(event: MouseEvent) {
 		if (!isEditMode) return;
 
 		const target = event.target as HTMLElement;
-		const scopedClass = Array.from(target.classList).find((c) => c.startsWith('s-'));
-		console.log('[FullPage] Click event detected', {
-			tag: target.tagName,
-			id: target.id,
-			scopedClass: scopedClass,
-			classes: target.className
-		});
 		event.preventDefault();
 		event.stopPropagation();
 
-		// Logic to find the innermost "data-sp-component" or "data-sp-block"
-		// The event bubbles up. We can just check event.target and traverse up.
+		// Strategy: Walk up from click target, find the nearest element with data-sp-id
+		// This is the innermost tracked segment the user clicked on.
+		const markedEl = target.closest('[data-sp-id]') as HTMLElement | null;
 
-		// Find closest component wrapper
-		// FIX: Use stricter selector to ensure we find OUR wrapper with an ID,
-		// ignoring any internal component markers that might lack IDs.
-		let compWrapper = target.closest('[data-sp-component][data-sp-id]');
-		// Find closest HTML element (that is substantive)
-		const htmlBlock = target.closest('[data-sp-html-id]');
-
-		console.log('[FullPage] Closest Component:', compWrapper);
-		console.log('[FullPage] Closest HTML Block:', htmlBlock);
-
-		let clickedId: string | null = null;
-		let type: 'html' | 'component' = 'html';
-
-		// SELECTION PRIORITIES:
-		// 1. Direct hit on an HTML block (data-sp-html-id)
-		// 2. Coordinate-based scan for segments within the closest component
-		// 3. Falling back to the component itself (data-sp-id)
-
-		if (htmlBlock) {
-			clickedId = htmlBlock.getAttribute('data-sp-html-id');
-			type = 'html';
-			compWrapper = htmlBlock;
-		} else if (compWrapper) {
-			const wrapper = compWrapper as HTMLElement;
-			const id = wrapper.getAttribute('data-sp-id');
-			const path = wrapper.getAttribute('data-sp-component') || data.filePath;
-
-			console.log('[FullPage] No direct HTML hit, trying coordinate scan for component:', id);
-			const segments = await getSegmentsFor(path);
-			let bestSeg = findBestSegmentForClick(event.clientX, event.clientY, wrapper, segments);
-
-			let sourcePath = path;
-			if (bestSeg) {
-				console.log('[FullPage] Coordinate scan found segment:', bestSeg.id);
-				clickedId = bestSeg.id;
-				type = 'html';
-				sourcePath = path;
-			} else {
-				// Target the search
-				console.log('[FullPage] Coordinate scan failed, targeting search on:', target);
-				bestSeg = findBestSegmentForClick(event.clientX, event.clientY, target, segments);
-			}
-			if (!clickedId && id) {
-				console.log('[FullPage] Coordinate scan failed, selecting component:', id);
-				clickedId = id;
-				type = 'component';
-			}
-
-			// Capture rect of the actual target or wrapper
-			const targetRect = target.getBoundingClientRect();
-
-			// Optimistic update
-			if (type === 'component') {
-				selectedId = null;
-			} else {
-				selectedId = clickedId;
-			}
-			secondaryId = id; // Always set parent component as secondaryId
-			updateHighlightRect();
-
-			// Notify Parent
-			window.parent.postMessage(
-				{
-					type: 'svelteframe_CLICK_TARGET',
-					id: clickedId,
-					rect: targetRect,
-					category: type,
-					path: sourcePath,
-					parentId: id // Pass the component wrapper ID as parentId
-				},
-				'*'
-			);
-		} else {
-			console.log('[FullPage] No component or block found under cursor');
+		if (!markedEl) {
+			console.log('[FullPage] No data-sp-id marker found above click target');
+			return;
 		}
+
+		const clickedId = markedEl.getAttribute('data-sp-id')!;
+		const sourceFile = markedEl.getAttribute('data-sp-file') || data.filePath;
+
+		// Also find the nearest ComponentWrapper (data-sp-component) for context
+		const compEl = markedEl.closest('[data-sp-component]') as HTMLElement | null;
+		const parentId = compEl?.getAttribute('data-sp-id') || null;
+		const isComponent = markedEl.hasAttribute('data-sp-component');
+		const type: 'html' | 'component' = isComponent ? 'component' : 'html';
+
+		console.log('[FullPage] Click resolved:', {
+			clickedId: clickedId.substring(0, 8),
+			sourceFile,
+			type,
+			parentId: parentId?.substring(0, 8)
+		});
+
+		// Capture rect for highlight
+		const targetRect = markedEl.getBoundingClientRect();
+
+		// Update local highlight
+		if (type === 'component') {
+			selectedId = null;
+			secondaryId = clickedId;
+		} else {
+			selectedId = clickedId;
+			secondaryId = parentId;
+		}
+		updateHighlightRect();
+
+		// Notify parent EditorPane
+		window.parent.postMessage(
+			{
+				type: 'svelteframe_CLICK_TARGET',
+				id: clickedId,
+				rect: targetRect,
+				category: type,
+				path: sourceFile,
+				parentId
+			},
+			'*'
+		);
 	}
 
 	onMount(() => {
@@ -668,9 +520,11 @@
             Manually add Footer for editing since we hid the Layout footer.
             We use a fixed ID for the global footer to allow state persistence if we implement global state saving later.
         -->
-		<ComponentWrapper path="src/lib/components/Footer.svelte" id="global-footer" name="Footer">
-			<Footer />
-		</ComponentWrapper>
+		{#if FooterComponent}
+			<ComponentWrapper path="src/lib/components/Footer.svelte" id="global-footer" name="Footer">
+				<svelte:component this={FooterComponent} />
+			</ComponentWrapper>
+		{/if}
 	{/if}
 </div>
 
@@ -688,7 +542,7 @@
 	.error {
 		color: red;
 	}
-	.missing-component {
+	.component-missing {
 		border: 2px dashed red;
 		padding: 1rem;
 		color: red;

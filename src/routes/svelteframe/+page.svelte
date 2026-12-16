@@ -1,4 +1,3 @@
-<!-- FILE: src/routes/svelteframe/+page.svelte -->
 <script lang="ts">
 	import { slide } from 'svelte/transition';
 	import { page } from '$app/stores';
@@ -8,7 +7,7 @@
 	import Header from './_components/Header.svelte';
 	import NewPageModal from './_components/NewPageModal.svelte';
 	import { onMount } from 'svelte';
-	import { debugLog, debugError } from './lib/server/debug';
+	import { debugLog, debugError } from './lib/debug';
 
 	export let data;
 
@@ -204,9 +203,6 @@
 			if (mode === 'edit') {
 				editMode = true;
 				sourceMode = false;
-				// The EditorPane will react to activeEditingFile change and load AST.
-				// However, if we are ALREADY on this file but just switching mode?
-				// The EditorPane's loadAST is called in onMount and when selectedFile changes.
 			} else {
 				editMode = false;
 				sourceMode = true;
@@ -241,12 +237,9 @@
 	}
 
 	// Watch for changes and save.
-	// Note: This might trigger on initial load. To prevent that, we can use a flag.
 	let isHydrated = false;
 
 	$: if (isHydrated) {
-		// Only save if values actually changed from what might be default
-		// Ideally, check against previous value, but simple save on change is okay for bools
 		savePreference('keepMenuActive', keepMenuActive);
 		savePreference('keepSidebarActive', keepSidebarActive);
 	}
@@ -261,38 +254,43 @@
 		if (idx !== -1) currentComponentIndex = idx;
 	}
 
+	async function fetchFiles() {
+		try {
+			const res = await fetch('/svelteframe/api/files');
+			if (!res.ok) {
+				throw new Error(`HTTP error! Status: ${res.status}`);
+			}
+			const data = await res.json();
+			allFiles = data;
+			isLoadingFiles = false;
+		} catch (error) {
+			debugError('Error fetching or processing files:', error);
+			isLoadingFiles = false;
+			if (!allFiles.pages.length) {
+				document.location.href = '/svelteframe';
+			}
+		}
+	}
+
 	onMount(() => {
 		isHydrated = true;
 		const selectFromUrl = $page.url.searchParams.get('select');
 
 		async function init() {
-			try {
-				const res = await fetch('/svelteframe/api/files');
-				if (!res.ok) {
-					throw new Error(`HTTP error! Status: ${res.status}`);
-				}
-				const data = await res.json();
+			await fetchFiles();
 
-				allFiles = data;
-				isLoadingFiles = false;
-
-				if (selectFromUrl) {
-					const fileToSelect =
-						allFiles.pages.find((f: any) => f.path.includes(selectFromUrl)) ||
-						allFiles.components.find((f: any) => f.path.includes(selectFromUrl)) ||
-						null;
-					if (fileToSelect) {
-						primarySelectedFile = fileToSelect;
-						activeEditingFile = fileToSelect;
-					}
-					const url = new URL(window.location.href);
-					url.searchParams.delete('select');
-					goto(url.toString(), { replaceState: true, noScroll: true });
+			if (selectFromUrl) {
+				const fileToSelect =
+					allFiles.pages.find((f: any) => f.path.includes(selectFromUrl)) ||
+					allFiles.components.find((f: any) => f.path.includes(selectFromUrl)) ||
+					null;
+				if (fileToSelect) {
+					primarySelectedFile = fileToSelect;
+					activeEditingFile = fileToSelect;
 				}
-			} catch (error) {
-				debugError('Error fetching or processing files:', error);
-				document.location.href = '/svelteframe'; // Retry for login
-				return;
+				const url = new URL(window.location.href);
+				url.searchParams.delete('select');
+				goto(url.toString(), { replaceState: true, noScroll: true });
 			}
 		}
 
@@ -389,7 +387,6 @@
 		forceOpen={showNewPageModal}
 		bind:keepMenuActive
 		bind:keepSidebarActive
-		permissions={data.user?.permissions}
 		on:toggleSidebar={() => {
 			if (!keepSidebarActive) isSidebarVisible = !isSidebarVisible;
 		}}
@@ -399,46 +396,116 @@
 	/>
 
 	<main class="main-content">
-		{#if isSidebarVisible}
-			<aside class="sidebar" transition:slide={{ duration: 200, axis: 'x' }}>
-				<FileExplorer
-					pages={allFiles.pages}
-					components={allFiles.components}
-					isLoading={isLoadingFiles}
-					on:select={handlePrimaryFileSelect}
-					expandComponents={expandFileExplorerComponents}
-				/>
-			</aside>
-		{/if}
+		{#if data.isEditable}
+			{#if isSidebarVisible}
+				<aside class="sidebar" transition:slide={{ duration: 200, axis: 'x' }}>
+					<FileExplorer
+						pages={allFiles.pages}
+						components={allFiles.components}
+						isLoading={isLoadingFiles}
+						on:select={handlePrimaryFileSelect}
+						expandComponents={expandFileExplorerComponents}
+					/>
+				</aside>
+			{/if}
 
-		<div class="editor-container">
-			<EditorPane
-				bind:this={editorPane}
-				bind:hasChanges={editorHasChanges}
-				selectedFile={activeEditingFile}
-				{editMode}
-				{sourceMode}
-				{showPreviewWarning}
-				isLoading={isLoadingFiles}
-				on:save={handleSave}
-				on:cancel={handleCancel}
-				{showNavControls}
-				{canGoToPrevComponent}
-				{canGoToNextComponent}
-				{canGoToPrevTag}
-				{canGoToNextTag}
-				on:prevComponent={() => navigateComponent('prev')}
-				on:nextComponent={() => navigateComponent('next')}
-				on:prevTag={() => navigateTag('prev')}
-				on:nextTag={() => navigateTag('next')}
-				on:tagloaded={handleTagLoaded}
-				{currentTagIndex}
-				on:request-open={handleRequestOpen}
-			/>
-		</div>
+			<div class="editor-container">
+				<EditorPane
+					bind:this={editorPane}
+					bind:hasChanges={editorHasChanges}
+					selectedFile={activeEditingFile}
+					{editMode}
+					isLoading={isLoadingFiles}
+					on:save={handleSave}
+					on:cancel={handleCancel}
+					on:prevComponent={() => navigateComponent('prev')}
+					on:nextComponent={() => navigateComponent('next')}
+					on:prevTag={() => navigateTag('prev')}
+					on:nextTag={() => navigateTag('next')}
+					on:tagloaded={handleTagLoaded}
+					on:request-open={handleRequestOpen}
+				/>
+			</div>
+		{:else}
+			<div class="compiled-notice">
+				<div class="notice-card">
+					<span class="notice-icon">🏗️</span>
+					<h2>Compiled Site</h2>
+					<p>
+						This environment is running a compiled production build. Direct source editing is
+						disabled in this mode.
+					</p>
+					<p class="notice-sub">
+						Please use the development or pre-dev environment to make changes.
+					</p>
+					<a href="/svelteframe/portal" class="back-link">Return to Portal</a>
+				</div>
+			</div>
+		{/if}
 	</main>
 
 	{#if showNewPageModal}
-		<NewPageModal on:close={() => (showNewPageModal = false)} />
+		<NewPageModal
+			on:close={() => (showNewPageModal = false)}
+			on:created={async () => {
+				await fetchFiles();
+				showNewPageModal = false;
+			}}
+		/>
 	{/if}
 </div>
+
+<style>
+	.compiled-notice {
+		flex: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: #0f172a;
+		color: #f8fafc;
+	}
+	.notice-card {
+		max-width: 550px;
+		padding: 4rem 3rem;
+		background: #1e293b;
+		border-radius: 1rem;
+		border: 1px solid #334155;
+		text-align: center;
+		box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+	}
+	.notice-icon {
+		font-size: 4rem;
+		display: block;
+		margin-bottom: 2rem;
+	}
+	.notice-card h2 {
+		font-size: 2.2rem;
+		margin-bottom: 1.5rem;
+		color: #f1f5f9;
+	}
+	.notice-card p {
+		font-size: 1.15rem;
+		line-height: 1.7;
+		color: #94a3b8;
+		margin: 1.5rem 0;
+	}
+	.notice-sub {
+		display: block;
+		color: #64748b !important;
+		font-style: italic;
+		margin-bottom: 2.5rem !important;
+	}
+	.back-link {
+		display: inline-block;
+		padding: 0.75rem 1.5rem;
+		background: #3b82f6;
+		color: white;
+		text-decoration: none;
+		border-radius: 0.5rem;
+		font-weight: 600;
+		transition: background 0.2s;
+	}
+	.back-link:hover {
+		background: #2563eb;
+	}
+</style>

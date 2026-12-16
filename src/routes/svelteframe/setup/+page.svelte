@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { PageData } from './$types';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import HeroStatic from '../_pubcomponents/HeroStatic.svelte';
 	import FilePicker from '../_components/FilePicker.svelte';
 	import FloatingToolWindow from '../_components/FloatingToolWindow.svelte';
-	import headerImg1 from '../lib/assets/images/choggiung_droneA_6.webp';
+	import headerImg1 from '../lib/assets/images/portal-header.webp';
 
 	export let data: PageData;
 
@@ -12,7 +14,7 @@
 		{
 			bgImageSrc: headerImg1,
 			bgImageAlt: 'Setup Header',
-			headingPhrase: 'SvelteFrame Setup',
+			headingPhrase: `${appName} Setup`,
 			subText: 'Configuring your next-generation platform',
 			buttonText: '',
 			buttonLink: '',
@@ -21,108 +23,7 @@
 	];
 
 	let isLocalAuth = data.isAuthenticated;
-	let step = isLocalAuth ? 2 : 1;
-
-	// Gating: Force back to Step 1 if not authenticated and trying to go further
-	$: {
-		if (step > 1 && !isLocalAuth && !data.isAuthenticated) {
-			step = 1;
-		}
-	}
-
-	let status = isLocalAuth ? 'Authentication successful.' : '';
-	let isLoading = false;
-
-	// Config Variables (Pre-filled from data.env)
-	let config: Record<string, string> = {
-		ADMINUSER: data.env?.ADMINUSER || '',
-		ADMIN_DISPLAY_NAME: data.env?.ADMIN_DISPLAY_NAME || '',
-		RPID: data.env?.RPID || 'localhost',
-		ORIGINPORT: data.env?.ORIGINPORT || '5173',
-		ORIGIN: data.env?.ORIGIN || 'http://localhost:5173',
-		PUBLIC_SITE_NAME: data.env?.PUBLIC_SITE_NAME || 'SvelteFrame Site',
-		PUBLIC_SITE_URL: data.env?.PUBLIC_SITE_URL || 'http://localhost:5173',
-
-		// Mail
-		MAIL_SERVER: data.env?.MAIL_SERVER || 'smtp.office365.com',
-		MAIL_PORT: data.env?.MAIL_PORT || '587',
-		MAIL_USER: data.env?.MAIL_USER || '',
-		MAIL_PASS: data.env?.MAIL_PASS || '',
-		EMAIL_FROM_ADDRESS: data.env?.EMAIL_FROM_ADDRESS || '',
-		BREVO_API_KEY: data.env?.BREVO_API_KEY || '',
-		BREVO_SMTP_KEY: data.env?.BREVO_SMTP_KEY || '',
-
-		// Keys/APIs
-		PUBLIC_CKEDITOR_LICENSE_KEY: data.env?.PUBLIC_CKEDITOR_LICENSE_KEY || 'GPL',
-		PUBLIC_TURNSTILE_SITE_KEY: data.env?.PUBLIC_TURNSTILE_SITE_KEY || '',
-		TURNSTILE_SECRET_KEY: data.env?.TURNSTILE_SECRET_KEY || '',
-		OPENROUTER_API_KEY: data.env?.OPENROUTER_API_KEY || '',
-		MSGRAPH_SECRET: data.env?.MSGRAPH_SECRET || '',
-		MSGRAPH_APPID: data.env?.MSGRAPH_APPID || '',
-		MSGRAPH_TENID: data.env?.MSGRAPH_TENID || '',
-		NODE_ENV:
-			data.env?.NODE_ENV === 'dev'
-				? 'development'
-				: data.env?.NODE_ENV === 'prod'
-					? 'production'
-					: data.env?.NODE_ENV || 'development'
-	};
-
-	let confirmationFile: File | null = null;
-
-	async function handleAuth() {
-		if (!confirmationFile) {
-			status = 'Please select the confirmation file.';
-			return;
-		}
-
-		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'auth');
-		formData.append('file', confirmationFile);
-
-		try {
-			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
-			const result = await res.json();
-			if (res.ok) {
-				isLocalAuth = true;
-				step = 2;
-				status = 'Authentication successful.';
-			} else {
-				status = result.message || 'Authentication failed.';
-			}
-		} catch (e) {
-			status = 'Error connecting to server.';
-		} finally {
-			isLoading = false;
-		}
-	}
-
-	async function handleSave() {
-		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'save');
-		for (const [key, value] of Object.entries(config)) {
-			formData.append(key, value);
-		}
-
-		try {
-			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
-			const result = await res.json();
-			if (res.ok) {
-				status = 'Configuration saved successfully!';
-			} else {
-				status = result.message || 'Failed to save configuration.';
-			}
-		} catch (e) {
-			status = 'Error connecting to server.';
-		} finally {
-			isLoading = false;
-		}
-	}
-
-	const nextStep = () => step++;
-	const prevStep = () => step--;
+	let isConfigured = data.isConfigured;
 
 	interface Field {
 		key: string;
@@ -152,12 +53,6 @@
 			desc: 'Core identity and security parameters for your installation.',
 			fields: [
 				{
-					key: 'PUBLIC_SITE_URL',
-					label: 'Site URL',
-					type: 'url',
-					hint: 'The public URL of your site (e.g. https://example.com).'
-				},
-				{
 					key: 'ADMINUSER',
 					label: 'Admin Email',
 					type: 'email',
@@ -179,40 +74,40 @@
 					key: 'ORIGIN',
 					label: 'Passkey Site Origin',
 					type: 'url',
-					hint: 'Full URL including https:// (e.g. https://example.com).'
+					hint: 'Full URL including https:// and any non-standard port (e.g. https://example.com:8443).'
 				}
 			]
 		},
 		{
-			id: 'mail',
+			id: 'mail_identity',
 			title: 'Email Configuration',
-			desc: 'Used for account verification and system alerts. MS Graph is a modern alternative to SMTP.',
+			desc: 'Sender identity and default application name.',
 			fields: [
-				{ key: 'MAIL_SERVER', label: 'SMTP Server', type: 'text' },
-				{ key: 'MAIL_PORT', label: 'SMTP Port', type: 'number' },
-				{ key: 'MAIL_USER', label: 'SMTP User', type: 'text' },
-				{ key: 'MAIL_PASS', label: 'SMTP Password', type: 'password' },
 				{
 					key: 'EMAIL_FROM_ADDRESS',
 					label: 'From Address',
 					type: 'email',
-					hint: 'Default sender address.'
+					hint: 'Default sender email address.'
 				},
 				{
-					key: 'MSGRAPH_APPID',
-					label: 'MS Graph App ID',
+					key: 'EMAIL_FROM_NAME',
+					label: 'Sender Name',
 					type: 'text',
-					hint: 'Optional: Use Microsoft Graph for email sending.'
+					hint: 'Name shown in the "From" field of outgoing emails.'
 				},
-				{ key: 'MSGRAPH_SECRET', label: 'MS Graph Secret', type: 'password' },
-				{ key: 'MSGRAPH_TENID', label: 'MS Graph Tenant ID', type: 'text' },
 				{
-					key: 'BREVO_API_KEY',
-					label: 'Brevo API Key',
+					key: 'PUBLIC_APP_NAME',
+					label: 'Application Name',
 					type: 'text',
-					hint: 'Alternative for high-volume delivery.'
+					hint: 'Used in welcome emails and system messages.'
 				}
 			]
+		},
+		{
+			id: 'mail_delivery',
+			title: 'Email Delivery Method',
+			desc: 'Choose how outgoing emails are sent.',
+			fields: [] // Rendered with custom accordion
 		},
 		{
 			id: 'security',
@@ -240,6 +135,12 @@
 			title: 'Advanced & AI',
 			desc: 'Logic and integration parameters for AI and Graph services.',
 			fields: [
+				{
+					key: 'PUBLIC_SITE_URL',
+					label: 'Site URL',
+					type: 'url',
+					hint: 'Used as the HTTP-Referer for AI chat.'
+				},
 				{
 					key: 'PUBLIC_SITE_NAME',
 					label: 'Site Name',
@@ -280,6 +181,176 @@
 			]
 		}
 	];
+
+	let step = isLocalAuth ? (isConfigured ? sections.length + 2 : 2) : 1;
+
+	// Gating: Force back to Step 1 if not authenticated and trying to go further
+	$: {
+		if (step > 1 && !isLocalAuth && !data.isAuthenticated) {
+			step = 1;
+		}
+	}
+
+	let status = '';
+	onMount(() => {
+		if (isLocalAuth && !isConfigured) {
+			showStatus('Authentication successful.', 5000);
+		}
+	});
+	let isLoading = false;
+
+	let emailMethod: 'smtp' | 'brevo' | 'msgraph' =
+		data.env?.MSGRAPH_SECRET || data.env?.MSGRAPH_TENID
+			? 'msgraph'
+			: data.env?.MAIL_SERVER && data.env?.MAIL_SERVER !== 'smtp.office365.com'
+				? 'smtp'
+				: data.env?.BREVO_API_KEY || data.env?.BREVO_SMTP_KEY
+					? 'brevo'
+					: 'msgraph';
+
+	// Config Variables (Pre-filled from data.env)
+	let config: Record<string, string> = {
+		ADMINUSER: data.env?.ADMINUSER || '',
+		ADMIN_DISPLAY_NAME: data.env?.ADMIN_DISPLAY_NAME || '',
+		RPID: data.env?.RPID || 'localhost',
+		ORIGINPORT: data.env?.ORIGINPORT || '5173',
+		ORIGIN: data.env?.ORIGIN || 'http://localhost:5173',
+		PUBLIC_SITE_NAME: data.env?.PUBLIC_SITE_NAME || 'SvelteFrame Site',
+		PUBLIC_SITE_URL: data.env?.PUBLIC_SITE_URL || 'http://localhost:5173',
+
+		// Mail
+		MAIL_SERVER: data.env?.MAIL_SERVER || 'smtp.office365.com',
+		MAIL_PORT: data.env?.MAIL_PORT || '587',
+		MAIL_USER: data.env?.MAIL_USER || '',
+		MAIL_PASS: data.env?.MAIL_PASS || '',
+		EMAIL_FROM_ADDRESS: data.env?.EMAIL_FROM_ADDRESS || '',
+		EMAIL_FROM_NAME: data.env?.EMAIL_FROM_NAME || '',
+		BREVO_API_KEY: data.env?.BREVO_API_KEY || '',
+		BREVO_SMTP_KEY: data.env?.BREVO_SMTP_KEY || '',
+
+		// Keys/APIs
+		PUBLIC_CKEDITOR_LICENSE_KEY: data.env?.PUBLIC_CKEDITOR_LICENSE_KEY || 'GPL',
+		PUBLIC_TURNSTILE_SITE_KEY: data.env?.PUBLIC_TURNSTILE_SITE_KEY || '',
+		PUBLIC_APP_NAME: data.env?.PUBLIC_APP_NAME || '',
+		TURNSTILE_SECRET_KEY: data.env?.TURNSTILE_SECRET_KEY || '',
+		OPENROUTER_API_KEY: data.env?.OPENROUTER_API_KEY || '',
+		MSGRAPH_SECRET: data.env?.MSGRAPH_SECRET || '',
+		MSGRAPH_APPID: data.env?.MSGRAPH_APPID || '',
+		MSGRAPH_TENID: data.env?.MSGRAPH_TENID || '',
+		NODE_ENV:
+			data.env?.NODE_ENV === 'dev'
+				? 'development'
+				: data.env?.NODE_ENV === 'prod'
+					? 'production'
+					: data.env?.NODE_ENV || 'development'
+	};
+
+	let confirmationFile: File | null = null;
+	let statusTimeout: any;
+
+	function showStatus(msg: string, duration = 3000) {
+		status = msg;
+		if (statusTimeout) clearTimeout(statusTimeout);
+		if (duration > 0) {
+			statusTimeout = setTimeout(() => {
+				status = '';
+			}, duration);
+		}
+	}
+
+	async function handleAuth() {
+		if (isLoading || !confirmationFile) return;
+		console.log('[Setup UI] Starting verification handleAuth...');
+
+		isLoading = true;
+		status = '';
+		const formData = new FormData();
+		formData.append('action', 'auth');
+		formData.append('file', confirmationFile);
+
+		try {
+			console.log('[Setup UI] Sending POST to /svelteframe/setup/confirm...');
+			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
+			console.log('[Setup UI] Server response status:', res.status);
+			const result = await res.json();
+			console.log('[Setup UI] Server response body:', result);
+
+			if (res.ok) {
+				isLocalAuth = true;
+				step = 2;
+				showStatus('Authentication successful.', 5000);
+			} else {
+				showStatus(result.message || 'Authentication failed.');
+				console.warn('[Setup UI] Verification failed:', status);
+			}
+		} catch (e) {
+			console.error('[Setup UI] Network or parsing error:', e);
+			status = 'Error connecting to server.';
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	// Helper to wait for server restart (triggered by .env write)
+	async function waitForServer(url: string) {
+		const maxAttempts = 15;
+		for (let i = 0; i < maxAttempts; i++) {
+			try {
+				console.log(`[Setup UI] Pinging server attempt ${i + 1}...`);
+				// Use HEAD to check if up, or GET if HEAD not allowed.
+				// We add a timestamp to bypass browser cache
+				const res = await fetch(url + '?t=' + Date.now(), { method: 'HEAD' });
+				if (res.ok || res.status === 401 || res.status === 403) {
+					return true;
+				}
+			} catch (e) {
+				console.log('[Setup UI] Server unreachable, retrying...');
+			}
+			await new Promise((r) => setTimeout(r, 2000));
+		}
+		return false;
+	}
+
+	async function handleSave() {
+		isLoading = true;
+		const formData = new FormData();
+		formData.append('action', 'save');
+		for (const [key, value] of Object.entries(config)) {
+			formData.append(key, value);
+		}
+
+		try {
+			const res = await fetch('/svelteframe/setup/confirm', { method: 'POST', body: formData });
+			const result = await res.json();
+			if (res.ok) {
+				showStatus('Configuration saved! Server is updating...', 0);
+				const targetUrl = result.verifyUrl || '/svelteframe/portal';
+				await new Promise((r) => setTimeout(r, 3000));
+				// Wait for server restart
+				status = 'Waiting for server restart...';
+				const ready = await waitForServer(targetUrl);
+				if (ready) {
+					status = 'Reloading site...';
+				} else {
+					status = `Server restart timed out. <a href="${targetUrl}">Click here to retry</a>`;
+				}
+				window.location.href = targetUrl;
+			} else {
+				status = result.message || 'Failed to save configuration.';
+			}
+		} catch (e) {
+			status = 'Error connecting to server. It may be restarting.';
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	const nextStep = () => step++;
+	const prevStep = () => step--;
+
+	// Stable reactive reference to the current section, avoids
+	// `field is not defined` when unrelated signals trigger re-evaluation.
+	$: current = sections[step - 2] ?? sections[0];
 
 	let targetPath = '';
 	let mergeResults: any[] = [];
@@ -333,7 +404,7 @@
 			const result = await res.json();
 			if (res.ok) {
 				status = 'Integration applied successfully!';
-				nextStep();
+				await handleSave(); // Ensure configuration is saved and flag file created
 			} else {
 				status = result.message || 'Failed to apply integration.';
 			}
@@ -363,14 +434,12 @@
 			window.open(action.url, '_blank');
 		}
 	}
-
-	// Calculate absolute parent path for picker initialization
-	$: parentPath = data.projectRoot
-		? data.projectRoot.split(/[\\/]/).slice(0, -2).join('/') || '/'
-		: '/';
 </script>
 
-<HeroStatic slides={heroSlidesData} />
+<div class="hero-wrapper thin-hero">
+	<HeroStatic slides={heroSlidesData} />
+	<a href="/svelteframe/portal" class="portal-home-btn">← Back to Portal</a>
+</div>
 
 <div class="setup-container">
 	<div class="glass-pane">
@@ -392,7 +461,10 @@
 						accept=".confirm"
 						on:change={(e) => {
 							const target = e.target as HTMLInputElement;
-							if (target?.files) confirmationFile = target.files[0];
+							if (target?.files) {
+								confirmationFile = target.files[0];
+								handleAuth(); // Re-enabled auto-verify
+							}
 						}}
 					/>
 					<label for="confirm-file">
@@ -403,12 +475,16 @@
 					</label>
 				</div>
 
-				<button class="primary" on:click={handleAuth} disabled={isLoading || !confirmationFile}>
+				<button
+					type="button"
+					class="primary"
+					on:click|preventDefault={handleAuth}
+					disabled={isLoading || !confirmationFile}
+				>
 					{isLoading ? 'Verifying...' : 'Verify Admin Authority'}
 				</button>
 			</div>
 		{:else if step <= sections.length + 1}
-			{@const current = sections[step - 2]}
 			<div class="step config-step">
 				<div class="step-header">
 					<span class="step-indicator">Step {step} of {sections.length + 1}</span>
@@ -429,18 +505,14 @@
 							<button class="secondary" on:click={() => (showDirectoryPicker = true)}>
 								Browse...
 							</button>
-							<button
-								class="secondary"
-								on:click={runIntegrationPreview}
-								disabled={isLoading || !targetPath}
-							>
+							<button class="secondary" on:click={runIntegrationPreview} disabled={isLoading}>
 								Preview Integration
 							</button>
 						</div>
-						<span class="hint"
-							>Absolute path to the root of the site to integrate into. Leave blank to stay
-							standalone.</span
-						>
+						<span class="hint">
+							<strong>Existing/Empty Site</strong>: Provide an absolute path to the target. <br />
+							<strong>Current Site</strong>: Leave blank to integrate into this project directy.
+						</span>
 					</div>
 
 					{#if showPreview}
@@ -484,6 +556,142 @@
 							</p>
 						</div>
 					{/if}
+				{:else if current.id === 'mail_delivery'}
+					<!-- === Delivery Method Accordion === -->
+					<div class="mail-delivery-label">
+						<h3>Delivery Method</h3>
+						<p class="hint">MS Graph is a modern alternative to SMTP. Choose one method.</p>
+					</div>
+
+					<div class="delivery-accordion">
+						<!-- MS Graph -->
+						<div class="delivery-panel msgraph-panel" class:open={emailMethod === 'msgraph'}>
+							<button
+								type="button"
+								class="delivery-toggle"
+								on:click={() => (emailMethod = 'msgraph')}
+							>
+								<span class="dtoggle-icon">{emailMethod === 'msgraph' ? '▼' : '▶'}</span>
+								<span class="dtoggle-title">MS Graph</span>
+								<span class="dtoggle-desc">Microsoft 365 / Azure</span>
+							</button>
+							{#if emailMethod === 'msgraph'}
+								<div class="delivery-fields">
+									<div class="field-group">
+										<label for="MSGRAPH_SECRET">Graph Client Secret</label>
+										<div class="input-wrapper">
+											<input
+												type="password"
+												id="MSGRAPH_SECRET"
+												bind:value={config.MSGRAPH_SECRET}
+												placeholder="••••••••"
+												autocomplete="new-password"
+												title={getPassTip(config.MSGRAPH_SECRET)}
+											/>
+										</div>
+										<span class="hint">Microsoft Graph: secret value from Azure Portal.</span
+										>
+									</div>
+									<div class="field-group">
+										<label for="MSGRAPH_TENID">Graph Tenant ID</label>
+										<div class="input-wrapper">
+											<input type="text" id="MSGRAPH_TENID" bind:value={config.MSGRAPH_TENID} />
+										</div>
+										<span class="hint"
+											>Microsoft Graph: directory (tenant) ID from Azure Portal.</span
+										>
+									</div>
+								</div>
+							{/if}
+						</div>
+
+						<!-- SMTP -->
+						<div class="delivery-panel smtp-panel" class:open={emailMethod === 'smtp'}>
+							<button type="button" class="delivery-toggle" on:click={() => (emailMethod = 'smtp')}>
+								<span class="dtoggle-icon">{emailMethod === 'smtp' ? '▼' : '▶'}</span>
+								<span class="dtoggle-title">SMTP</span>
+								<span class="dtoggle-desc">Standard mail server</span>
+							</button>
+							{#if emailMethod === 'smtp'}
+								<div class="delivery-fields">
+									<div class="form-grid">
+										<div class="field-group">
+											<label for="MAIL_SERVER">SMTP Server</label>
+											<div class="input-wrapper">
+												<input
+													type="text"
+													id="MAIL_SERVER"
+													bind:value={config.MAIL_SERVER}
+													placeholder="smtp.office365.com"
+												/>
+											</div>
+										</div>
+										<div class="field-group">
+											<label for="MAIL_PORT">Port</label>
+											<div class="input-wrapper">
+												<input
+													type="text"
+													id="MAIL_PORT"
+													bind:value={config.MAIL_PORT}
+													placeholder="587"
+												/>
+											</div>
+										</div>
+										<div class="field-group">
+											<label for="MAIL_USER">SMTP User</label>
+											<div class="input-wrapper">
+												<input type="text" id="MAIL_USER" bind:value={config.MAIL_USER} />
+											</div>
+										</div>
+										<div class="field-group">
+											<label for="MAIL_PASS">SMTP Password</label>
+											<div class="input-wrapper">
+												<input
+													type="password"
+													id="MAIL_PASS"
+													bind:value={config.MAIL_PASS}
+													placeholder="••••••••"
+													autocomplete="new-password"
+													title={getPassTip(config.MAIL_PASS)}
+												/>
+											</div>
+										</div>
+									</div>
+								</div>
+							{/if}
+						</div>
+
+						<!-- Brevo -->
+						<div class="delivery-panel brevo-panel" class:open={emailMethod === 'brevo'}>
+							<button
+								type="button"
+								class="delivery-toggle"
+								on:click={() => (emailMethod = 'brevo')}
+							>
+								<span class="dtoggle-icon">{emailMethod === 'brevo' ? '▼' : '▶'}</span>
+								<span class="dtoggle-title">Brevo</span>
+								<span class="dtoggle-desc">High-volume transactional API</span>
+							</button>
+							{#if emailMethod === 'brevo'}
+								<div class="delivery-fields">
+									<div class="field-group">
+										<label for="BREVO_API_KEY">Brevo API Key</label>
+										<div class="input-wrapper">
+											<input type="text" id="BREVO_API_KEY" bind:value={config.BREVO_API_KEY} />
+										</div>
+										<span class="hint">Your Brevo account API key for transactional emails.</span>
+									</div>
+									<div class="field-group">
+										<label for="BREVO_SMTP_KEY">Brevo SMTP Key</label>
+										<div class="input-wrapper">
+											<input type="text" id="BREVO_SMTP_KEY" bind:value={config.BREVO_SMTP_KEY} />
+										</div>
+										<span class="hint">Optional SMTP relay key if using Brevo's SMTP gateway.</span>
+									</div>
+								</div>
+							{/if}
+						</div>
+					</div>
 				{:else}
 					<div class="form-grid">
 						{#each current.fields as field}
@@ -583,26 +791,39 @@
 							<p>Access the management interface.</p>
 						</div>
 					</a>
+					<button class="card" on:click={() => (step = 2)}>
+						<span class="icon">⚙️</span>
+						<div class="card-text">
+							<h3>Reconfigure</h3>
+							<p>Return to the setup wizard.</p>
+						</div>
+					</button>
 				</div>
 			</div>
 		{/if}
 
-		{#if status}
-			<div class="status-toast" class:error={status.includes('failed') || status.includes('Error')}>
-				{status}
-			</div>
-		{/if}
-
 		{#if showDirectoryPicker}
-			<div class="modal-overlay" on:click={() => (showDirectoryPicker = false)}>
-				<div class="modal-content" on:click|stopPropagation>
+			<div
+				class="modal-overlay"
+				on:click={() => (showDirectoryPicker = false)}
+				on:keydown={(e) => e.key === 'Escape' && (showDirectoryPicker = false)}
+				role="button"
+				tabindex="-1"
+				aria-label="Close directory picker"
+			>
+				<div
+					class="modal-content"
+					on:click|stopPropagation
+					on:keydown|stopPropagation
+					role="presentation"
+				>
 					<div class="modal-header">
 						<h3>Select Target Directory</h3>
 						<button class="close-btn" on:click={() => (showDirectoryPicker = false)}>×</button>
 					</div>
 					<div class="picker-wrapper">
 						<FilePicker
-							absolutePath={parentPath}
+							absolutePath="~"
 							allowFolderSelection={true}
 							showFiles={false}
 							confirmButtonLabel="Select Target"
@@ -686,11 +907,65 @@
 	</div>
 </div>
 
+{#if status}
+	<div class="status-toast-internal" class:error={!status.includes('successful')}>
+		{status}
+	</div>
+{/if}
+
 <style>
-	:global(body) {
-		background: #0f172a;
-		margin: 0;
-		color: #f8fafc;
+	.hero-wrapper.thin-hero {
+		position: relative;
+		height: 200px;
+		overflow: hidden;
+		z-index: 1001;
+	}
+	.hero-wrapper :global(.hero-static-container) {
+		min-height: 200px !important;
+		height: 200px !important;
+		padding-top: 0 !important;
+		display: flex;
+		align-items: center;
+	}
+	.hero-wrapper :global(.hero-heading) {
+		font-size: 1.5rem !important;
+		margin: 0 !important;
+		text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
+	}
+	.portal-home-btn {
+		position: absolute;
+		bottom: 10px;
+		right: 2rem;
+		padding: 0.6rem 1.5rem;
+		background: rgba(0, 0, 0, 0.45);
+		backdrop-filter: blur(16px);
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		border-radius: 99px;
+		color: white;
+		font-size: 0.8rem;
+		font-weight: 900;
+		box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+		transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+		z-index: 100;
+		text-decoration: none;
+	}
+
+	.portal-home-btn:hover {
+		background: rgba(0, 0, 0, 0.7);
+		transform: scale(1.05); /* Standard expand animation */
+		box-shadow: 0 15px 40px rgba(0, 0, 0, 0.3);
+	}
+	:global(.sp-theme-dark) .step-indicator {
+		color: #93c5fd;
+	}
+	:global(.sp-theme-dark) .text-link {
+		color: #93c5fd;
+	}
+	:global(.sp-theme-dark) .card h3 {
+		color: #93c5fd;
+	}
+	:global(.sp-theme-dark) .card p {
+		color: #cbd5e1;
 	}
 
 	.setup-container {
@@ -701,9 +976,9 @@
 	}
 
 	.glass-pane {
-		background: rgba(30, 41, 59, 0.7);
+		background: var(--sp-bg-modal, rgba(30, 41, 59, 0.9));
 		backdrop-filter: blur(12px);
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		border: 1px solid var(--sp-border-main, rgba(255, 255, 255, 0.1));
 		border-radius: 1.5rem;
 		width: 100%;
 		max-width: 800px;
@@ -722,7 +997,7 @@
 	}
 
 	p.intro {
-		color: #94a3b8;
+		color: var(--sp-text-muted, #94a3b8);
 		line-height: 1.6;
 		margin-bottom: 2rem;
 	}
@@ -742,10 +1017,11 @@
 		align-items: center;
 		justify-content: center;
 		padding: 3rem;
-		border: 2px dashed rgba(255, 255, 255, 0.2);
+		border: 2px dashed var(--sp-border-main);
 		border-radius: 1rem;
 		cursor: pointer;
 		transition: all 0.3s ease;
+		color: var(--sp-text-muted);
 	}
 
 	.upload-area label:hover {
@@ -767,7 +1043,7 @@
 		text-transform: uppercase;
 		font-size: 0.75rem;
 		letter-spacing: 0.1em;
-		color: #60a5fa;
+		color: var(--sp-color-accent);
 		margin-bottom: 0.5rem;
 	}
 
@@ -797,13 +1073,13 @@
 	.field-group label {
 		font-size: 0.875rem;
 		font-weight: 500;
-		color: #cbd5e1;
+		color: var(--sp-text-main);
 		cursor: help;
 	}
 	.text-link {
 		background: none;
 		border: none;
-		color: #60a5fa;
+		color: var(--sp-color-accent);
 		font-size: 0.75rem;
 		padding: 0;
 		cursor: pointer;
@@ -812,15 +1088,15 @@
 		width: auto;
 	}
 	.text-link:hover {
-		color: #93c5fd;
+		color: var(--sp-text-main);
 	}
 
 	input {
-		background: rgba(15, 23, 42, 0.6);
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: var(--sp-bg-input, rgba(15, 23, 42, 0.6));
+		border: 1px solid var(--sp-border-main);
 		border-radius: 0.5rem;
 		padding: 0.75rem 1rem;
-		color: white;
+		color: var(--sp-text-main);
 		width: 100%;
 		box-sizing: border-box;
 		transition: border-color 0.2s;
@@ -834,9 +1110,9 @@
 
 	.hint {
 		font-size: 0.75rem;
-		color: #cbd5e1;
+		color: var(--sp-text-muted);
 		font-style: italic;
-		background: rgba(0, 0, 0, 0.2);
+		background: var(--sp-bg-muted, rgba(0, 0, 0, 0.05));
 		padding: 2px 6px;
 		border-radius: 4px;
 		display: inline-block;
@@ -871,13 +1147,13 @@
 
 	button.secondary {
 		background: transparent;
-		color: #94a3b8;
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		color: var(--sp-text-main);
+		border: 1px solid var(--sp-border-main, rgba(255, 255, 255, 0.1));
 	}
 
 	button.secondary:hover:not(:disabled) {
-		background: rgba(255, 255, 255, 0.05);
-		color: white;
+		background: var(--sp-bg-hover, rgba(255, 255, 255, 0.05));
+		color: var(--sp-color-accent);
 	}
 
 	button.cta {
@@ -891,21 +1167,31 @@
 		cursor: not-allowed;
 	}
 
-	.status-toast {
-		position: absolute;
-		bottom: -4rem;
-		left: 0;
-		right: 0;
-		padding: 1rem;
-		background: #059669;
-		color: white;
-		border-radius: 0.75rem;
+	.status-toast-internal {
+		position: fixed;
+		bottom: 4rem;
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 2000;
+		width: 90%;
+		max-width: 500px;
+		padding: 1.25rem;
+		background: rgba(16, 185, 129, 0.2);
+		backdrop-filter: blur(12px);
+		-webkit-backdrop-filter: blur(12px);
+		border: 1px solid rgba(16, 185, 129, 0.3);
+		color: var(--sp-text-muted);
+		border-radius: 1rem;
 		text-align: center;
-		animation: slideUp 0.3s ease;
+		font-weight: 600;
+		box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
+		animation: slideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 	}
 
-	.status-toast.error {
-		background: #dc2626;
+	.status-toast-internal.error {
+		background: rgba(239, 68, 68, 0.2);
+		border: 1px solid rgba(239, 68, 68, 0.3);
+		color: #f87171;
 	}
 
 	/* Integration Preview */
@@ -923,7 +1209,7 @@
 	.merge-results h3 {
 		font-size: 1rem;
 		margin-top: 0;
-		color: #94a3b8;
+		color: var(--sp-text-muted);
 	}
 	.results-list {
 		display: flex;
@@ -948,7 +1234,7 @@
 		text-transform: uppercase;
 		font-size: 0.7rem;
 		font-weight: 700;
-		color: #64748b;
+		color: var(--sp-text-muted);
 	}
 	.warning {
 		font-size: 0.75rem;
@@ -983,11 +1269,11 @@
 		padding: 0.2rem 0.5rem;
 		border-radius: 0.25rem;
 		font-size: 0.8rem;
-		color: #e2e8f0;
+		color: var(--sp-text-muted);
 	}
 	.warning-text {
 		font-size: 0.85rem;
-		color: #94a3b8;
+		color: var(--sp-text-muted);
 	}
 	.clean-install-toggle {
 		display: flex;
@@ -1022,17 +1308,17 @@
 		display: flex;
 		gap: 1.25rem;
 		padding: 1.5rem;
-		background: rgba(255, 255, 255, 0.03);
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: var(--sp-bg-input, rgba(255, 255, 255, 0.03));
+		border: 1px solid var(--sp-border-main, rgba(255, 255, 255, 0.1));
 		border-radius: 1rem;
 		text-decoration: none;
-		color: inherit;
+		color: var(--sp-text-main);
 		transition: all 0.2s;
 	}
 	.card:hover {
-		background: rgba(255, 255, 255, 0.06);
+		background: var(--sp-bg-active, rgba(255, 255, 255, 0.06));
 		transform: translateY(-2px);
-		border-color: #60a5fa;
+		border-color: var(--sp-color-accent, #60a5fa);
 	}
 	.card .icon {
 		font-size: 2rem;
@@ -1044,7 +1330,7 @@
 	.card p {
 		margin: 0;
 		font-size: 0.875rem;
-		color: #94a3b8;
+		color: var(--sp-text-muted);
 	}
 
 	/* Modal Styling */
@@ -1054,7 +1340,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		background: rgba(0, 0, 0, 0.8);
+		background: rgba(0, 0, 0, 0.4);
 		backdrop-filter: blur(4px);
 		display: flex;
 		align-items: center;
@@ -1062,8 +1348,8 @@
 		z-index: 1000;
 	}
 	.modal-content {
-		background: #1e293b;
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		background: var(--sp-bg-modal, #1e293b);
+		border: 1px solid var(--sp-border-main, rgba(255, 255, 255, 0.1));
 		border-radius: 1rem;
 		width: 90%;
 		max-width: 600px;
@@ -1081,12 +1367,12 @@
 	}
 	.modal-header h3 {
 		margin: 0;
-		color: #60a5fa;
+		color: var(--sp-color-accent);
 	}
 	.close-btn {
 		background: none;
 		border: none;
-		color: #94a3b8;
+		color: var(--sp-text-muted);
 		font-size: 1.5rem;
 		cursor: pointer;
 	}
@@ -1098,14 +1384,14 @@
 
 	.walkthrough-content {
 		padding: 1.5rem;
-		color: #94a3b8;
+		color: var(--sp-text-muted);
 		overflow-y: auto;
 		height: 100%;
 		font-size: 0.9rem;
 		line-height: 1.6;
 	}
 	.walkthrough-content h3 {
-		color: #60a5fa;
+		color: var(--sp-color-accent);
 		margin: 1.5rem 0 0.5rem 0;
 		font-size: 1.1rem;
 	}
@@ -1117,8 +1403,95 @@
 		margin-bottom: 0.4rem;
 	}
 	.walkthrough-content a {
-		color: #60a5fa;
+		color: var(--sp-color-accent);
 		text-decoration: underline;
+	}
+
+	/* === Email Accordion === */
+	.mail-delivery-label {
+		margin-bottom: 0.5rem;
+	}
+	.mail-delivery-label h3 {
+		margin: 0 0 0.2rem;
+	}
+	.delivery-accordion {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+	.delivery-panel {
+		border-radius: 8px;
+		border: 1px solid var(--sp-border-main);
+		border-left: 4px solid transparent;
+		overflow: hidden;
+		transition: border-color 0.15s;
+	}
+	.delivery-panel.open {
+		border-color: var(--sp-border-main);
+	}
+	.smtp-panel {
+		border-left-color: #4a90e2;
+	}
+	.brevo-panel {
+		border-left-color: #0b7d5c;
+	}
+	.msgraph-panel {
+		border-left-color: #7b5cf6;
+	}
+	/*	.smtp-panel.open {
+		background: var(--sp-bg-active);
+	}
+	.brevo-panel.open {
+		background: var(--sp-bg-active);
+	}
+	.msgraph-panel.open {
+		background: var(--sp-bg-active);
+	}
+*/
+	.delivery-toggle {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.8rem 1rem;
+		background: none;
+		border: none;
+		cursor: pointer;
+		text-align: left;
+		font-size: 1rem;
+		color: var(--sp-text-main);
+	}
+	.dtoggle-icon {
+		font-size: 0.65rem;
+		opacity: 0.6;
+		width: 0.75rem;
+	}
+	.dtoggle-title {
+		font-weight: 700;
+		min-width: 6rem;
+		color: var(--sp-text-main);
+	}
+	.dtoggle-desc {
+		color: var(--sp-text-muted);
+		font-size: 0.85rem;
+	}
+	.delivery-fields {
+		padding: 0 1rem 1rem;
+	}
+
+	/* === Form Fields Contrast Override === */
+	.field-group .hint {
+		color: var(--sp-text-muted);
+		font-size: 0.85rem;
+	}
+	.input-wrapper input {
+		color: var(--sp-text-main);
+		background: var(--sp-bg-modal);
+		border-color: var(--sp-border-main);
+	}
+	.input-wrapper input::placeholder {
+		color: var(--sp-text-muted);
+		opacity: 0.6;
 	}
 
 	@keyframes slideUp {

@@ -8,7 +8,10 @@
 		<h1>An Error Occurred</h1>
 		<p class="status-code">Error {$page.status}</p>
 		<p class="message">{$page.error?.message || 'Something went wrong.'}</p>
-		<a href="/svelteframe/auth/login" class="button">Go to Login</a>
+		<div class="button-group">
+			<a href="/" class="button secondary">Back to Homepage</a>
+			<a href="/svelteframe/auth/login" class="button">Go to Login</a>
+		</div>
 	</div>
 </div>
 
@@ -62,8 +65,20 @@
 		text-decoration: none;
 		transition: background-color 0.2s;
 	}
+	.button.secondary {
+		background-color: #444;
+	}
+	.button.secondary:hover {
+		background-color: #555;
+	}
 	.button:hover {
 		background-color: #157ac0;
+	}
+	.button-group {
+		display: flex;
+		gap: 10px;
+		justify-content: center;
+		margin-top: 1.5rem;
 	}
 
 	/* --- FIX: Media query for mobile-friendly styles --- */

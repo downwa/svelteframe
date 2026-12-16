@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <title>PDF Viewer Fallback</title>
+    <style>
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        iframe {
+            border: none;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+
+<body>
+    <script>
+        // Get the 'file' param from the URL (provided by PDFObject)
+        const params = new URLSearchParams(window.location.search);
+        const file = params.get('file');
+
+        // Use a reliable CDN for PDF.js viewer
+        // Version 4.0.379 is stable
+        const pdfjsViewerUrl = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.0.379/web/viewer.html";
+
+        if (file) {
+            // Redirect to the CDN viewer with the file parameter
+            // Note: We use window.location.replace to keep history clean
+            window.location.replace(`${pdfjsViewerUrl}?file=${encodeURIComponent(file)}`);
+        } else {
+            document.body.innerHTML = "<p>No PDF file specified.</p>";
+        }
+    </script>
+</body>
+
+</html>

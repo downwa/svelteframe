@@ -30,7 +30,6 @@
 >
 	<!-- Use compact mode for floating tool to save space -->
 	<BlockCanvas
-		class="compact"
 		{template}
 		{selectedObject}
 		on:select={forwardEvent}

@@ -3,6 +3,8 @@
 	import { createEventDispatcher, onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { invalidateAll } from '$app/navigation';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 
 	// --- Props ---
 	export let selectedFile: { path: string; type: 'page' | 'component' } | null;
@@ -12,13 +14,6 @@
 	// --- THIS IS THE FIX: New props for pinned state, bound from parent ---
 	export let keepMenuActive = true;
 	export let keepSidebarActive = true;
-	// --- FIX: Add permissions prop ---
-	export let permissions: {
-		canEditHtml?: boolean;
-		canEditProps?: boolean;
-		canEditStyle?: boolean;
-		canEditSource?: boolean;
-	} = {};
 
 	const dispatch = createEventDispatcher();
 
@@ -114,7 +109,7 @@
 		return ret.split('/').slice(0, -1).join('/');
 	}
 	function getDisplayPath(path: string | undefined) {
-		if (!path) return 'SvelteFrame';
+		if (!path) return appName;
 		const srcIndex = path.indexOf('src/');
 		return srcIndex !== -1 ? path.substring(srcIndex) : path;
 	}
@@ -144,14 +139,41 @@
 				</svg>
 			</button>
 			<div class="menu-container">
-				<button class="menu-button" on:click|stopPropagation={toggleFileMenu}> File </button>
+				<button id="menu-file" class="menu-button" on:click|stopPropagation={toggleFileMenu}>
+					File
+				</button>
 				{#if isFileMenuOpen}
 					<div class="dropdown-menu">
 						<button class="menu-item" on:click|stopPropagation={handleNewFileClick}>
 							New Page...
 						</button>
 						<a href="/svelteframe/portal" data-sveltekit-reload class="menu-item"> Go to Portal </a>
-						<form method="GET" action="/svelteframe/auth/logout" data-sveltekit-reload>
+						<form
+							method="GET"
+							action="/svelteframe/auth/logout"
+							data-sveltekit-reload
+							on:submit={() => {
+								// Clear sensitive decrypted data and encryption keys from storage
+								Object.keys(sessionStorage).forEach((key) => {
+									if (
+										key.startsWith('decryptedUserData') ||
+										key.startsWith('MEK_') ||
+										key === 'MEK'
+									) {
+										sessionStorage.removeItem(key);
+									}
+								});
+								Object.keys(localStorage).forEach((key) => {
+									if (
+										key.startsWith('decryptedUserData') ||
+										key.startsWith('MEK_') ||
+										key === 'MEK'
+									) {
+										localStorage.removeItem(key);
+									}
+								});
+							}}
+						>
 							<button type="submit" class="menu-item logout">Logout</button>
 						</form>
 					</div>
@@ -159,7 +181,9 @@
 			</div>
 			<!-- THIS IS THE FIX: New "View" menu -->
 			<div class="menu-container">
-				<button class="menu-button" on:click|stopPropagation={toggleViewMenu}> View </button>
+				<button id="menu-view" class="menu-button" on:click|stopPropagation={toggleViewMenu}>
+					View
+				</button>
 				{#if isViewMenuOpen}
 					<div class="dropdown-menu view-menu">
 						<label>
@@ -170,10 +194,11 @@
 							<input type="checkbox" bind:checked={keepSidebarActive} />
 							Keep Sidebar Active
 						</label>
-						<div class="menu-divider"></div>
-						<button class="menu-item" on:click|stopPropagation={toggleTheme}>
-							Theme: {currentTheme === 'dark' ? '🌙 Dark' : '☀️ Light'}
-						</button>
+						<hr class="menu-divider" />
+						<label>
+							<input type="checkbox" checked={currentTheme === 'light'} on:change={toggleTheme} />
+							Light Mode
+						</label>
 					</div>
 				{/if}
 			</div>
@@ -245,7 +270,6 @@
 	.file-info {
 		font-family: monospace;
 		font-size: 0.9rem;
-		color: var(--sp-text-muted);
 		text-align: center;
 		flex-grow: 1;
 		flex-shrink: 1;
@@ -253,6 +277,15 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.file-info a {
+		color: var(--sp-text-main);
+		text-decoration: none;
+		font-weight: 500;
+		transition: color 0.2s;
+	}
+	.file-info a:hover {
+		color: var(--sp-color-accent);
 	}
 	button {
 		background: none;
@@ -270,14 +303,6 @@
 	button:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-	.action-button.edit {
-		background-color: var(--sp-color-accent);
-		color: white;
-	}
-	.action-button.source {
-		background-color: #f0ad4e;
-		color: white;
 	}
 	.icon-button {
 		padding: 4px;
@@ -346,8 +371,8 @@
 		background-color: #c82333;
 	}
 	.menu-divider {
-		height: 1px;
-		background-color: var(--sp-border-main);
+		border: none;
+		border-top: 1px solid var(--sp-border-main);
 		margin: 4px 0;
 	}
 </style>

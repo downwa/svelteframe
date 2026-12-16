@@ -1,49 +1,54 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import devtoolsJson from 'vite-plugin-devtools-json';
-import tailwindcss from '@tailwindcss/vite';
+import path from 'path';
 import { fileURLToPath } from 'url';
-import { dirname, resolve } from 'path';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-export default defineConfig({
-	plugins: [tailwindcss(), sveltekit(), devtoolsJson()],
+// Pings the app once the dev/preview server is listening so SvelteFrame's
+// startup checks (setup redirect, admin bootstrap, cron jobs) run eagerly.
+const svelteFrameStartup = {
+	name: 'svelteframe-startup',
+	configureServer(server: any) {
+		server.httpServer?.once('listening', () => {
+			const address = server.httpServer?.address();
+			const port = typeof address === 'object' && address ? address.port : 5173;
+			fetch(`http://localhost:${port}/`).catch(() => {});
+		});
+	}
+};
+
+export default defineConfig(({ command }) => ({
+	plugins: [sveltekit(), devtoolsJson(), svelteFrameStartup],
 	define: {
 		__BUILD_INFO__: JSON.stringify({
-			version: 'f3ebec3',
-			date: '2026-01-13',
-			time: '14:35:17'
+			version: process.env.npm_package_version || '0.1.0',
+			date: new Date().toISOString().slice(0, 10),
+			time: new Date().toISOString().slice(11, 19)
 		})
 	},
-
 	server: {
 		fs: {
-			allow: [
-				// Always allow your project root and the site subdir
-				resolve(__dirname, './site'),
-				resolve(__dirname, './node_modules'),
-				__dirname // The monorepo/root if needed
-			]
-		},
-		allowedHosts: [
-			'yolonda-authorised-mateo.ngrok-free.dev'
-		]
+			allow: [__dirname]
+		}
+	},
+	resolve: {
+		alias: {
+			'svelte-email': path.resolve(__dirname, './node_modules/svelte-email/index.js')
+		}
 	},
 	ssr: {
-		// This configuration is correct for the production build.
 		noExternal: [
 			'node-html-parser',
-			'authorizenet',
-			'@getbrevo/brevo',
 			'@simplewebauthn/server',
-			'@webauthn/server',
 			'nodemailer',
-			'sharp',
 			'svelte-email',
-			'node-html-parser',
-			'cheerio'
-			//			'tslib'
+			'html-to-text'
 		]
+	},
+	optimizeDeps: {
+		include: ['svelte-email']
 	}
-});
+}));

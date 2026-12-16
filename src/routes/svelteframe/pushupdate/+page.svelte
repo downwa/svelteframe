@@ -1,24 +1,29 @@
 <!-- src/routes/svelteframe/pushupdate/+page.svelte -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { PageData } from './$types';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import HeroStatic from '../_pubcomponents/HeroStatic.svelte';
 	import FilePicker from '../_components/FilePicker.svelte';
 	import FloatingToolWindow from '../_components/FloatingToolWindow.svelte';
-	import headerImg1 from '../lib/assets/images/choggiung_droneA_6.webp';
+	import headerImg1 from '../lib/assets/images/portal-header.webp';
+
+	export let data: PageData;
 
 	const heroSlidesData = [
 		{
 			bgImageSrc: headerImg1,
 			bgImageAlt: 'Dev Tool',
 			headingPhrase: 'Developer Export',
-			subText: 'Synchronize core SvelteFrame logic to a standalone repository',
+			subText: `Synchronize core ${appName} logic to a standalone repository`,
 			buttonText: '',
 			buttonLink: '',
 			progressText: ''
 		}
 	];
 
-	let targetPath = '';
+	let targetPath = data.lastPushTarget || '';
 	let status = '';
 	let isError = false;
 	let isLoading = false;
@@ -46,6 +51,16 @@
 			} else if (res.ok) {
 				status = result.message;
 				isError = false;
+				// Save last used target path to user preferences
+				try {
+					await fetch('/svelteframe/api/user/preferences', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ key: 'lastPushTarget', value: targetPath })
+					});
+				} catch (_) {
+					/* non-critical */
+				}
 			} else {
 				status = result.message || 'An unknown error occurred.';
 				isError = true;
@@ -59,7 +74,10 @@
 	}
 </script>
 
-<HeroStatic slides={heroSlidesData} />
+<div class="hero-wrapper thin-hero">
+	<HeroStatic slides={heroSlidesData} />
+	<a href="/svelteframe/portal" class="portal-home-btn">← Back to Portal</a>
+</div>
 
 <div class="dev-page-wrapper">
 	<div class="dev-container">
@@ -121,6 +139,7 @@
 	>
 		<FilePicker
 			absolutePath="~"
+			initialPath={targetPath}
 			allowFolderSelection={true}
 			showFiles={false}
 			confirmButtonLabel="Set as Target"
@@ -133,6 +152,47 @@
 {/if}
 
 <style>
+	.hero-wrapper.thin-hero {
+		position: relative;
+		height: 200px;
+		overflow: hidden;
+		z-index: 1001;
+	}
+	.hero-wrapper :global(.hero-static-container) {
+		min-height: 200px !important;
+		height: 200px !important;
+		padding-top: 0 !important;
+		display: flex;
+		align-items: center;
+	}
+	.hero-wrapper :global(.hero-heading) {
+		font-size: 1.5rem !important;
+		margin: 0 !important;
+		text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
+	}
+	.portal-home-btn {
+		position: absolute;
+		bottom: 10px;
+		right: 2rem;
+		padding: 0.6rem 1.5rem;
+		background: rgba(0, 0, 0, 0.45);
+		backdrop-filter: blur(16px);
+		border: 1px solid rgba(255, 255, 255, 0.2);
+		border-radius: 99px;
+		color: white;
+		font-size: 0.8rem;
+		font-weight: 900;
+		box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+		transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+		z-index: 100;
+		text-decoration: none;
+	}
+	.portal-home-btn:hover {
+		background: rgba(0, 0, 0, 0.7);
+		transform: scale(1.05); /* Standard expand animation */
+		box-shadow: 0 15px 40px rgba(0, 0, 0, 0.3);
+	}
+
 	/* Use a wrapper that allows for scrolling and fills the remaining height */
 	.dev-page-wrapper {
 		background-color: #020617;

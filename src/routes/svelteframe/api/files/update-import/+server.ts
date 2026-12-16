@@ -1,5 +1,6 @@
 // FILE: src/routes/svelteframe/api/files/update-import/+server.ts
 import { json, error } from '@sveltejs/kit';
+import type { RequestHandler } from '@sveltejs/kit';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';

@@ -139,7 +139,25 @@ async function getFileTree(
   }
 }
 
-export async function GET({ url, cookies, locals }) {
+function filterTree(nodes: FileNode[], allowedExtensions: string[]): FileNode[] {
+  const result: FileNode[] = [];
+  for (const node of nodes) {
+    if (node.children) {
+      const filteredChildren = filterTree(node.children, allowedExtensions);
+      if (filteredChildren.length > 0 || allowedExtensions.length === 0) {
+        result.push({ ...node, children: filteredChildren });
+      }
+    } else {
+      const ext = path.extname(node.name).toLowerCase();
+      if (allowedExtensions.length === 0 || allowedExtensions.includes(ext)) {
+        result.push(node);
+      }
+    }
+  }
+  return result;
+}
+
+export async function GET({ url, cookies, locals }: any) {
   const typesParam = url.searchParams.get('types');
   const requestedMimes = typesParam ? typesParam.split(',') : [];
   const folderOnly = typesParam === '__FOLDER_ONLY__';
@@ -152,8 +170,8 @@ export async function GET({ url, cookies, locals }) {
   // 1. A setup session is active (initial installation)
   // 2. OR the user is authenticated as a SuperAdmin  const setupSession = cookies.get('svelteframe_setup_session');
   const setupSession = cookies.get('svelteframe_setup_session');
-  const { hasPermission } = await import('$routes/svelteframe/lib/client/access');
-  const isSuperAdmin = locals.user && hasPermission(locals.user, 'virtual:superadmin', 'W');
+  const { hasPermission: checkPermission } = await import('$routes/svelteframe/lib/client/access');
+  const isSuperAdmin = locals.user && checkPermission(locals.user, 'virtual:superadmin', 'W');
   console.log('[API] setupSession:', setupSession);
   if (absolutePathParam && !setupSession && !isSuperAdmin) {
     console.warn('[API] 401: Unauthorized absolute path access');
@@ -170,12 +188,27 @@ export async function GET({ url, cookies, locals }) {
   const allowedExtensions = folderOnly ? [] : getExtensionsForMimes(requestedMimes);
 
   // --- ACL Logic ---
-  const isSvelteRequest = requestedMimes.length === 0 || requestedMimes.some(m => m.includes('svelte'));
-  const isImageRequest = requestedMimes.some(m => m.startsWith('image/'));
+  const isSvelteRequest = requestedMimes.length === 0 || requestedMimes.some((m: string) => m.includes('svelte'));
+  const isImageRequest = requestedMimes.some((m: string) => m.startsWith('image/'));
 
   if (isSvelteRequest && !isImageRequest && !absolutePathParam) {
     if (!locals.user) {
       return json([]);
+    }
+  }
+
+  // 1. If non-absolute request, try reading from data/project-structure.json first
+  if (!absolutePathParam) {
+    const projectStructurePath = path.join(process.cwd(), 'data/project-structure.json');
+    try {
+      const raw = await fs.readFile(projectStructurePath, 'utf-8');
+      const jsonTree = JSON.parse(raw);
+      if (Array.isArray(jsonTree) && jsonTree.length > 0) {
+        const filtered = filterTree(jsonTree, allowedExtensions);
+        return json(filtered);
+      }
+    } catch (e) {
+      // fallback to live fs scanning
     }
   }
 
@@ -184,8 +217,11 @@ export async function GET({ url, cookies, locals }) {
     let webPrefix = '';
 
     if (absolutePathParam) {
-      // If the client sends "~", resolve it to the OS home directory
-      const rawPath = absolutePathParam === '~' ? os.homedir() : absolutePathParam;
+      // If the client sends "~" or "~/...", resolve it to the OS home directory
+      let rawPath = absolutePathParam;
+      if (rawPath === '~' || rawPath.startsWith('~/')) {
+        rawPath = path.join(os.homedir(), rawPath.slice(1));
+      }
       scanRoot = path.isAbsolute(rawPath) ? rawPath : path.resolve(rawPath);
     } else {
       // Default project-relative logic

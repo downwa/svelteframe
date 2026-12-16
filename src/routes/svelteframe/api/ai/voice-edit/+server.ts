@@ -1,7 +1,7 @@
 import { streamText, generateText, convertToModelMessages } from 'ai';
 import { createOpenAI } from "@ai-sdk/openai";
-import { OPENROUTER_API_KEY } from "$env/static/private";
-import { PUBLIC_SITE_URL, PUBLIC_SITE_NAME } from "$env/static/public";
+import { env } from "$env/dynamic/private";
+import { env as publicEnv } from "$env/dynamic/public";
 import fs from 'node:fs/promises';
 import path from 'path';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
@@ -12,7 +12,7 @@ import { AI_MODELS } from '$routes/svelteframe/lib/AImodels';
 // Configure OpenRouter as the provider
 const openrouter = createOpenAI({
     baseURL: "https://openrouter.ai/api/v1",
-    apiKey: OPENROUTER_API_KEY,
+    apiKey: env.OPENROUTER_API_KEY || '',
 });
 
 // Helper for quiet debug logging
@@ -35,7 +35,7 @@ export const POST = async ({ request, locals }) => {
     // Robust path detection: check data.path, top-level path (from body transport), or context tag
     let pagePath = data?.path || req.path;
 
-    if (!pagePath && messages[0]?.parts?.[0]?.text) {
+    if (!pagePath && messages?.[0]?.parts?.[0]?.text) {
         const text = messages[0].parts[0].text;
         const contextMatch = text.match(/\[VOICE_EDIT_CONTEXT:\s*(.*?)\]/);
         if (contextMatch) {
@@ -56,7 +56,7 @@ export const POST = async ({ request, locals }) => {
     }
 
     // Clean up the first message's context tag so the AI sees clean history
-    if (messages[0]?.parts?.[0]?.text) {
+    if (messages?.[0]?.parts?.[0]?.text) {
         messages[0].parts[0].text = messages[0].parts[0].text.replace(/\[VOICE_EDIT_CONTEXT:.*?\]\nUSER_REQUEST:\s*/, "");
     }
 
@@ -95,8 +95,8 @@ Do NOT explain. Do NOT give advice. Do NOT use markdown code blocks outside of t
 ${codeStr}`,
             messages: modelMessages as any,
             headers: {
-                "HTTP-Referer": PUBLIC_SITE_URL,
-                "X-Title": PUBLIC_SITE_NAME,
+                "HTTP-Referer": publicEnv.PUBLIC_SITE_URL,
+                "X-Title": publicEnv.PUBLIC_SITE_NAME,
             },
         });
 
@@ -248,8 +248,8 @@ ${codeStr}`,
             ${codeStr}`,
             messages: modelMessages as any,
             headers: {
-                "HTTP-Referer": PUBLIC_SITE_URL,
-                "X-Title": PUBLIC_SITE_NAME,
+                "HTTP-Referer": publicEnv.PUBLIC_SITE_URL,
+                "X-Title": publicEnv.PUBLIC_SITE_NAME,
             },
         });
 

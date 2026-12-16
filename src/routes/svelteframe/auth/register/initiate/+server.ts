@@ -7,8 +7,8 @@ import {
     createUser,
     saveUser,
 } from '$routes/svelteframe/lib/server/auth';
-import { sendVerificationEmail } from '$routes/svelteframe/lib/server/nodemailer-email';
-import { debugLog } from '$routes/svelteframe/lib/server/debug';
+import { sendVerificationEmail } from '$routes/svelteframe/lib/server/email';
+import { debugLog } from '$routes/svelteframe/lib/debug';
 
 async function verifyTurnstile(token: string | null) {
     if (!token) return false;
@@ -65,14 +65,17 @@ export async function POST({ request, url }) {
         const token = crypto.randomBytes(32).toString('hex');
         user.verificationToken = token;
         user.tokenTimestamp = Date.now();
+        user.source = 'self';
+        // Clear consumption timestamp on regeneration to allow a fresh start
+        delete user.tokenConsumedTimestamp;
         await saveUser(user);
         debugLog('register/initiate: User saved with token.');
 
         // Send email
-        const verifyUrl = `${url.origin}/svelteframe/auth/verify-email?token=${token}`;
+        const verifyUrl = `${url.origin}/svelteframe/auth/verify-email?token=${token}#username=${encodeURIComponent(username)}`;
         debugLog('register/initiate: Sending email to', username, verifyUrl);
 
-        const emailResult = await sendVerificationEmail(user, verifyUrl);
+        const emailResult = await sendVerificationEmail(user, verifyUrl, username);
 
         if (!emailResult.success) {
             debugLog('register/initiate: Email failed', emailResult.error);

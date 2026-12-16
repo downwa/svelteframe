@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, createEventDispatcher } from 'svelte';
 	import { page } from '$app/stores';
-	import { debugError, debugLog, debugWarn } from '../lib/server/debug';
+	import { debugError, debugLog, debugWarn } from '../lib/debug';
 	import path from 'path-browserify';
 
 	// Floating Tools
@@ -13,21 +13,15 @@
 	import FloatingCKEditor from './FloatingCKEditor.svelte';
 	import PropertyEditor from './PropertyEditor.svelte'; // Type only? No, for ref
 	import StructureSidebar from './StructureSidebar.svelte';
+	import Onboarding from './Onboarding.svelte';
+	import { invalidate } from '$app/navigation';
+	import { browser } from '$app/environment';
 
 	export let selectedFile: { path: string; type: 'page' | 'component' } | null;
 	// Props from parent (mostly permissions or status)
 	export let editMode = false; // "Edit Mode" Toggle
-	export let sourceMode = false; // Legacy/Unused?
-	export let showPreviewWarning = false;
 	export let isLoading = false;
 	export let hasChanges = false;
-	export let showNavControls = false; // Legacy
-	// Navigation props (pass through for now to avoid breaking parent bind)
-	export let canGoToPrevComponent = false;
-	export let canGoToNextComponent = false;
-	export let canGoToPrevTag = false;
-	export let canGoToNextTag = false;
-	export let currentTagIndex = -1;
 
 	// Events
 	const dispatch = createEventDispatcher();
@@ -192,24 +186,34 @@
 	async function loadAST(filePath: string) {
 		isLoading = true;
 		try {
-			const res = await fetch('/svelteframe/api/files/parse-page', {
+			const res = await fetch('/svelteframe/api/components/analyze', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ filePath })
 			});
 			if (res.ok) {
 				const data = await res.json();
-				const ast = data.ast;
-				pageAST = ast;
+				head = ''; // analyze doesn't return head yet, but that's fine for now
+				props = data.props || [];
+				// Filter components/HTML from top-level segments
+				components = data.segments.filter((s: any) => !s.hidden) || [];
 
-				head = ast.head;
-				props = ast.props || [];
-				// Filter Components/HTML for Block Editor
-				components = ast.template || [];
+				imports = data.imports || [];
+				importedObjects = []; // analyze doesn't separate these yet, but imports contains everything
+				style = data.style || '';
 
-				imports = ast.imports || [];
-				importedObjects = ast.importedObjects || [];
-				style = ast.style || '';
+				// Map analyze response to expected EditorPane state
+				pageAST = {
+					html: { children: data.segments }, // Backward compat if needed, or just use segments
+					css: data.style ? { content: { start: 0, end: 0, styles: data.style } } : undefined,
+					instance: { content: { start: 0, end: 0 } }, // Dummy
+					module: undefined,
+					imports,
+					props,
+					template: components,
+					unmanagedScript: data.unmanagedScript || '',
+					style
+				};
 
 				// Auto-select something?
 				if (components.length > 0) selectedObject = components[0];
@@ -251,7 +255,6 @@
 	) {
 		if (!editMode) return;
 
-		console.log(`[EditorPane] Clicked ${category} : ${id} (Path: ${pathFromEvent})`);
 		activeRect = rect;
 		activeEditingElementId = id;
 
@@ -263,7 +266,6 @@
 		// 2. If we have a component path, switch the properties context to it
 		// But DON'T necessarily re-root the sidebar if we are still on the same page.
 		if (pathFromEvent && pathFromEvent !== selectedComponentPath) {
-			console.log('[EditorPane] Switching properties context to:', pathFromEvent);
 			selectedComponentPath = pathFromEvent;
 			await tick();
 		}
@@ -281,23 +283,13 @@
 
 		if (found) {
 			selectedObject = found;
-			if (iframe && iframe.contentWindow) {
-				const isComponent = category === 'component';
-				iframe.contentWindow.postMessage(
-					{
-						type: 'svelteframe_SELECT_OBJECT',
-						id: isComponent ? null : found.id,
-						parentId: isComponent ? found.id : activeComponentId
-					},
-					'*'
-				);
-			}
+			// Note: We used to send a SELECT_OBJECT message here (msg 1),
+			// but it often had a null parentId because sidebar hadn't resolved yet.
+			// Consolidated logic below now handles this more reliably.
 		}
 
 		// 3. Auto-sync sidebar and potentially open CKEditor
 		if (sidebarRef) {
-			console.log('[EditorPane] Syncing to sidebar:', id);
-
 			// Find and highlight in sidebar
 			// Use the segment's actual source path to ensure sidebar dives correctly
 			const segResult = await sidebarRef.highlightSegment(pathFromEvent, id);
@@ -306,15 +298,15 @@
 
 			// 4. If it's an editable HTML segment, open CKEditor immediately
 			if (seg && (category === 'html' || seg.type === 'html')) {
-				console.log('[EditorPane] Auto-opening CKEditor for segment');
-				handleSegmentEdit({ detail: { segment: seg } } as any);
-
-				// Sync highlight to iframe
+				handleSegmentEdit({ detail: { segment: seg, parentId: segParentId } } as any);
+			} else {
+				// Otherwise just sync the highlight (the first msg was sent, but this covers any sidebar-resolved parent difference)
 				if (iframe && iframe.contentWindow) {
+					const isComponent = category === 'component';
 					iframe.contentWindow.postMessage(
 						{
 							type: 'svelteframe_SELECT_OBJECT',
-							id: seg.id,
+							id: isComponent ? null : seg?.id || id,
 							parentId: segParentId || activeComponentId
 						},
 						'*'
@@ -639,12 +631,109 @@
 			window.removeEventListener('message', handleIframeMessage);
 		};
 	});
+
+	let tourActive = false;
+	const tourSteps: {
+		target: string;
+		title: string;
+		content: string;
+		position?: 'top' | 'bottom' | 'left' | 'right' | 'center';
+		hideArrow?: boolean;
+		onEnter?: () => void;
+	}[] = [
+		{
+			target: '.control-bar', // Target the toolbar area for start
+			title: 'Welcome to the Editor',
+			content: 'Select a page or component from the sidebar to begin editing.',
+			position: 'center'
+		},
+		{
+			target: '#tool-edit-mode',
+			title: 'Edit Mode',
+			content: 'Toggle this on to enable selection and editing of on-page elements.',
+			position: 'bottom'
+		},
+		{
+			target: '.structure-panel', // More reliable than ID if it might be missing
+			title: 'Structure Sidebar',
+			content: 'Explore the component hierarchy of the current page. Click any item to select it.',
+			position: 'right'
+		},
+		{
+			target: '.tool-btn[title="Styles (CSS)"]',
+			title: 'Styles Editor',
+			content: 'Open the Styles panel to edit CSS rules for the selected component.',
+			position: 'bottom'
+		},
+		{
+			target: '#tool-properties',
+			title: 'Property Editor',
+			content: 'Open this to edit props, attributes, and data for the selected component.',
+			position: 'bottom'
+		},
+		{
+			target: '.tool-btn[title="HTML Blocks"]',
+			title: 'HTML Blocks',
+			content: 'Drag and drop pre-defined HTML sections into your page.',
+			position: 'bottom'
+		},
+		{
+			target: '.tool-btn[title="Source Code Editor"]',
+			title: 'Source Editor',
+			content: 'For advanced users: Edit the raw Svelte source code directly.',
+			position: 'bottom'
+		},
+		{
+			target: '.main-body',
+			title: 'Live Preview',
+			content:
+				'View your site exactly as it appears to users. In Edit Mode, you can click directly on elements here to select them.',
+			position: 'left'
+		},
+		{
+			target: '#menu-file',
+			title: 'File Menu',
+			content: 'Create new pages, return to the portal, or logout from here.',
+			position: 'bottom',
+			hideArrow: true
+		},
+		{
+			target: '#menu-view',
+			title: 'View Menu',
+			content: 'Pin the menu or sidebar to keep them visible while you work.',
+			position: 'bottom'
+		}
+	];
+
+	let tourDismissedManual = false;
+	$: if (browser) {
+		const hasSeen = $page.data.user?.preferences?.hasSeenWalkthrough;
+		const complete = sessionStorage.getItem('onboarding_editor_complete');
+
+		if (!hasSeen && !tourActive && !tourDismissedManual && !complete) {
+			setTimeout(() => (tourActive = true), 1000);
+		}
+	}
+
+	async function handleTourDone() {
+		tourActive = false;
+		tourDismissedManual = true;
+		sessionStorage.setItem('onboarding_editor_complete', 'true');
+		const formData = new FormData();
+		formData.append('hasSeenWalkthrough', 'true');
+		await fetch('/svelteframe/portal?/updatePreferences', { method: 'POST', body: formData });
+	}
+
+	function handleTourSkip() {
+		handleTourDone(); // Persist and stop
+	}
 </script>
 
 <div class="editor-pane-layout">
 	<header class="main-toolbar">
 		<div class="left-tools">
 			<button
+				id="tool-edit-mode"
 				class="tool-btn"
 				class:active={editMode}
 				on:click={() => (editMode = !editMode)}
@@ -682,6 +771,7 @@
 			</button>
 
 			<button
+				id="tool-properties"
 				class="tool-btn"
 				class:active={showFloatingProperties}
 				on:click={() => (showFloatingProperties = !showFloatingProperties)}
@@ -753,7 +843,7 @@
 				on:click={() => navigateHistory(-1)}
 				title="Back"
 			>
-				&larr;
+				←
 			</button>
 			<button
 				class="tool-btn nav-btn"
@@ -761,7 +851,7 @@
 				on:click={() => navigateHistory(1)}
 				title="Forward"
 			>
-				&rarr;
+				→
 			</button>
 		</div>
 		<div class="right-tools">
@@ -771,9 +861,14 @@
 		</div>
 	</header>
 
-	<div class="main-body" style="display: flex; flex: 1; overflow: hidden; width: 100%;">
+	<div
+		class="main-body"
+		id="tool-preview"
+		style="display: flex; flex: 1; overflow: hidden; width: 100%;"
+	>
 		{#if selectedComponentPath}
 			<div
+				id="tool-sidebar"
 				class="structure-panel"
 				style="width: 250px; flex-shrink: 0; border-right: 1px solid #333;"
 			>
@@ -815,6 +910,12 @@
 				<div class="placeholder">Select a file to edit</div>
 			{/if}
 
+			<Onboarding
+				bind:active={tourActive}
+				steps={tourSteps}
+				on:complete={handleTourDone}
+				on:skip={handleTourSkip}
+			/>
 			<!-- Floating Tools -->
 			<FloatingCSS
 				bind:visible={showFloatingStyles}
@@ -917,7 +1018,6 @@
 			<FloatingCKEditor
 				bind:visible={isEditingContent}
 				content={activeFloatingContent}
-				rect={activeRect}
 				zIndex={zContent}
 				on:save={handleCKEditorSave}
 				on:cancel={() => (isEditingContent = false)}

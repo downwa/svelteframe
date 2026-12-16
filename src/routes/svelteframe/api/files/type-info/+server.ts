@@ -4,10 +4,11 @@ import { readFile, stat } from 'fs/promises';
 import { join } from 'path';
 import { parse } from '@typescript-eslint/parser';
 import { walk } from 'estree-walker';
+import * as svelte from 'svelte/compiler';
 
 // --- FIX (Issue #7): Helper to find file with extension ---
 async function findFileWithExtension(filePath: string): Promise<string | null> {
-  const extensions = ['', '.ts', '.js', '.d.ts'];
+  const extensions = ['', '.ts', '.js', '.d.ts', '.svelte'];
   for (const ext of extensions) {
     try {
       const fullPath = filePath + ext;
@@ -39,15 +40,29 @@ export async function GET({ url }) {
   }
 
   try {
-    const content = await readFile(resolvedPath, 'utf-8');
+    let content = await readFile(resolvedPath, 'utf-8');
+
+    // Extract script content from Svelte files
+    if (resolvedPath.endsWith('.svelte')) {
+      const svelteAst = svelte.parse(content);
+      if (svelteAst.instance) {
+        content = content.substring(svelteAst.instance.content.start, svelteAst.instance.content.end);
+      } else if (svelteAst.module) {
+        content = content.substring(svelteAst.module.content.start, svelteAst.module.content.end);
+      } else {
+        throw new Error('No script block found in .svelte file');
+      }
+    }
+
     const ast = parse(content, {
       ecmaVersion: 'latest',
       sourceType: 'module',
+      range: true
     });
 
     let typeInfo: { name: string; fields: { name: string; type: string }[] } | null = null;
 
-    walk(ast, {
+    walk(ast as any, {
       enter(node: any) {
         if (
           node.type === 'ExportNamedDeclaration' &&

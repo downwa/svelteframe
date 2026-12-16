@@ -1,6 +1,6 @@
 <!-- FILE: src/routes/svelteframe/_components/QrCodeModal.svelte -->
 <script lang="ts">
-	import { createEventDispatcher, onDestroy } from 'svelte';
+	import { createEventDispatcher, onMount } from 'svelte';
 	import QRCode from 'qrcode';
 
 	export let show = false;
@@ -15,13 +15,15 @@
 	let error = '';
 	let countdownInterval: any;
 	let pollingInterval: any;
+	let isBackdropMouseDown = false;
 
+	let fullUrl = '';
 	// When the `show` prop becomes true, this block will run.
 	$: if (show && token && canvas) {
 		error = ''; // Reset error on show
 		const separator = path.includes('?') ? '&' : '?';
-		const url = `${window.location.origin}${path}${separator}token=${token}`;
-		QRCode.toCanvas(canvas, url, { width: 256, margin: 2 });
+		fullUrl = `${window.location.origin}${path}${separator}token=${token}`;
+		QRCode.toCanvas(canvas, fullUrl, { width: 256, margin: 2 });
 		startTimers();
 	}
 
@@ -72,7 +74,7 @@
 					cleanupTimers();
 				}
 			} catch (e: any) {
-				console.error('[QrCode] Polling error (will retry):', e);
+				console.debug('[QrCode] Polling error (suppressed):', e);
 			}
 		}, 3000); // Poll every 3 seconds
 	}
@@ -88,16 +90,28 @@
 		return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
 	}
 
-	// This is a Svelte lifecycle function that runs when the component is removed.
-	// It's crucial for preventing memory leaks.
-	onDestroy(() => {
-		cleanupTimers();
+	// Use onMount for cleanup to avoid hydration errors with onDestroy
+	onMount(() => {
+		return () => {
+			cleanupTimers();
+		};
 	});
 </script>
 
 {#if show}
 	<!-- Use the new handleClose function for all close actions -->
-	<div class="modal-backdrop" on:click|self={handleClose}>
+	<div
+		class="modal-backdrop"
+		on:mousedown={(e) => e.target === e.currentTarget && (isBackdropMouseDown = true)}
+		on:mouseup={(e) => {
+			if (isBackdropMouseDown && e.target === e.currentTarget) handleClose();
+			isBackdropMouseDown = false;
+		}}
+		on:keydown={(e) => e.key === 'Escape' && handleClose()}
+		role="button"
+		tabindex="-1"
+		aria-label="Close QR code modal"
+	>
 		<div class="modal-content">
 			<header>
 				<h2>Add a New Device</h2>
@@ -113,6 +127,12 @@
 				{:else}
 					<p>Scan this QR code with the new device you wish to add.</p>
 					<canvas bind:this={canvas}></canvas>
+					<div class="link-helper">
+						<a href={fullUrl} on:click|preventDefault class="copy-link"
+							>Right-click and copy this link</a
+						>
+						<span>to paste it in a new device</span>
+					</div>
 					<p class="timer">This code will expire in: <strong>{formatTime(timeLeft)}</strong></p>
 				{/if}
 			</main>
@@ -171,5 +191,20 @@
 	.timer {
 		font-size: 0.9rem;
 		color: #6c757d;
+	}
+	.link-helper {
+		font-size: 0.85rem;
+		color: #6c757d;
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+	}
+	.copy-link {
+		color: #007bff;
+		text-decoration: none;
+		font-weight: 500;
+	}
+	.copy-link:hover {
+		text-decoration: underline;
 	}
 </style>

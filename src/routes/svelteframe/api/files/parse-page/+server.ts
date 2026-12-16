@@ -1,6 +1,7 @@
 // src/routes/svelteframe/api/files/parse-page/+server.ts
 import { json } from '@sveltejs/kit';
-import { readFile } from 'fs/promises';
+import * as fs from 'fs';
+const { readFile } = fs.promises;
 import { join, dirname } from 'path';
 import type { RequestHandler } from './$types';
 import * as svelte from 'svelte/compiler';
@@ -468,6 +469,12 @@ export const POST: RequestHandler = async ({ request }: any) => {
                 isWrapper: true,
                 sourceFile: filePath
               });
+            } else {
+              // Plain HTML element with no nested Svelte components — treat as raw HTML
+              // and accumulate into the current HTML block just like Text/etc. nodes.
+              if (currentBlockStart === -1) currentBlockStart = node.start;
+              currentBlockEnd = node.end;
+              currentHtmlBlock += getNodeText(node, content);
             }
             break;
 

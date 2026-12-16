@@ -2,7 +2,9 @@
 	import { page } from '$app/stores';
 	import EditorPane from '../_components/EditorPane.svelte';
 	import { onMount } from 'svelte';
-	import { debugLog, debugWarn, debugError } from '../lib/server/debug';
+	import { debugLog, debugWarn, debugError } from '../lib/debug';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 
 	// --- State ---
 	let allFiles: { pages: any[]; components: any[] } = {
@@ -126,29 +128,33 @@
 		}
 	}
 
-	onMount(async () => {
-		returnToPath = $page.url.searchParams.get('returnTo');
-		// If we have a page to return to, set up the scanner URL
-		if (returnToPath) {
-			scanUrl = `${returnToPath}?sp_scan=true`;
-		}
+	onMount(() => {
+		let handleKeydown: ((event: KeyboardEvent) => void) | null = null;
+		let handleMessage: ((event: MessageEvent) => void) | null = null;
 
-		try {
-			const res = await fetch('/svelteframe/api/files');
-			if (!res.ok) {
-				throw new Error(`HTTP error! Status: ${res.status}`);
+		void (async () => {
+			returnToPath = $page.url.searchParams.get('returnTo');
+			// If we have a page to return to, set up the scanner URL
+			if (returnToPath) {
+				scanUrl = `${returnToPath}?sp_scan=true`;
 			}
-			const data = await res.json();
 
-			allFiles = data;
-			isLoadingFiles = false;
-		} catch (error) {
-			console.error('Error fetching files:', error);
-			document.location.href = '/svelteframe'; // Retry for login
-			return;
-		}
+			try {
+				const res = await fetch('/svelteframe/api/files');
+				if (!res.ok) {
+					throw new Error(`HTTP error! Status: ${res.status}`);
+				}
+				const data = await res.json();
 
-		const handleKeydown = (event: KeyboardEvent) => {
+				allFiles = data;
+				isLoadingFiles = false;
+			} catch (error) {
+				console.error('Error fetching files:', error);
+				document.location.href = '/svelteframe'; // Retry for login
+				return;
+			}
+
+		handleKeydown = (event: KeyboardEvent) => {
 			if (event.key === 's' && (event.ctrlKey || event.metaKey)) {
 				event.preventDefault();
 				handleSave();
@@ -177,7 +183,7 @@
 		};
 
 		// Listen for messages from BOTH the component preview and page scanner iframes
-		const handleMessage = (event: MessageEvent) => {
+		handleMessage = (event: MessageEvent) => {
 			const { type, tags, components } = event.data;
 
 			if (type === 'svelteframe_CONTENT_DISCOVERED') {
@@ -224,10 +230,11 @@
 
 		window.addEventListener('keydown', handleKeydown);
 		window.addEventListener('message', handleMessage);
+		})();
 
 		return () => {
-			window.removeEventListener('keydown', handleKeydown);
-			window.removeEventListener('message', handleMessage);
+			if (handleKeydown) window.removeEventListener('keydown', handleKeydown);
+			if (handleMessage) window.removeEventListener('message', handleMessage);
 		};
 	});
 </script>
@@ -239,21 +246,13 @@
 				bind:this={editorPane}
 				selectedFile={activeEditingFile}
 				{editMode}
-				{sourceMode}
-				{permissions}
 				isLoading={isLoadingFiles}
 				on:save={handleSave}
 				on:cancel={handleCancel}
-				showNavControls={editMode}
-				{canGoToPrevComponent}
-				{canGoToNextComponent}
-				{canGoToPrevTag}
-				{canGoToNextTag}
 				on:prevComponent={() => navigateComponent('prev')}
 				on:nextComponent={() => navigateComponent('next')}
 				on:prevTag={() => navigateTag('prev')}
 				on:nextTag={() => navigateTag('next')}
-				{currentTagIndex}
 			/>
 		</div>
 	</main>
@@ -263,7 +262,7 @@
 	<iframe
 		src={scanUrl}
 		class="hidden-scanner-iframe"
-		title="SvelteFrame Page Scanner"
+		title={`${appName} Page Scanner`}
 		sandbox="allow-scripts allow-same-origin allow-popups"
 	></iframe>
 {/if}

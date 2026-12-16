@@ -1,60 +1,18 @@
-# Dependency directories
+# dependencies and build output
 node_modules/
-bower_components/
-
-# Backups and temporary files
-*.bak
-*.tmp
-*.swp
-*.swo
-*.old
-*.orig
-*~
-
-# Build output
-dist/
 build/
-out/
+.svelte-kit/
 coverage/
+test-results/
 
-# OS-specific files
-.DS_Store
-Thumbs.db
-ehthumbs.db
-Desktop.ini
+# environment and runtime data (never commit secrets or user data)
+.env
+.env.*
+!.env.example
+data/
+.svelteframe-configured
+0-*.confirm
 
-# Hidden files and folders (except .gitignore itself)
-.*
-!.gitignore
-
-# Log files
+# logs and editor files
 *.log
-
-# Personal and IDE settings
-.vscode/
-.idea/
-*.sublime-workspace
-*.sublime-project
-
-# Environment files
-.env*
-.env.local
-.env.test
-
-# Yarn & npm logs
-yarn-debug.log*
-yarn-error.log*
-npm-debug.log*
-
-# Miscellaneous
-npm-debug.log*
-package-lock.json
-pnpm-lock.yaml
-
-# Ignore backups
-backups/
-backup/
-
-# Ignore test results
-*.test.js.snap
-coverage/
+.DS_Store

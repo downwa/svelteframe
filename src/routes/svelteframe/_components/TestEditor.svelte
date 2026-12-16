@@ -1,11 +1,11 @@
 <!-- FILE: src/routes/svelteframe/_components/TestEditor.svelte -->
-<script>
+<script lang="ts">
 	import { onMount } from 'svelte';
 	import { PUBLIC_CKEDITOR_LICENSE_KEY } from '$env/static/public';
 
 	export let initialData = '';
-	let editorElement;
-	let editorInstance;
+	let editorElement: HTMLElement;
+	let editorInstance: any;
 
 	// This function allows the parent to "pull" data out
 	export const getData = () => {
@@ -147,7 +147,7 @@
 				supportAllValues: true
 			},
 			fullscreen: {
-				onEnterCallback: (container) =>
+				onEnterCallback: (container: any) =>
 					container.classList.add(
 						'editor-container',
 						'editor-container_classic-editor',
@@ -216,7 +216,7 @@
 			}
 		};
 
-		CK.ClassicEditor.create(editorElement, editorConfig)
+		CK.ClassicEditor.create(editorElement as HTMLElement, editorConfig as any)
 			.then((instance) => {
 				editorInstance = instance;
 			})

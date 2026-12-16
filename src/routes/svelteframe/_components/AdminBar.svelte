@@ -3,7 +3,10 @@
 	import { page } from '$app/stores';
 	import { hasPermission } from '$routes/svelteframe/lib/client/access';
 	import { fade } from 'svelte/transition';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import VoiceEditor from './VoiceEditor.svelte';
+	import { closeMenu } from '$lib/menuStateStore';
 
 	let showVoiceEditor = false;
 
@@ -105,11 +108,11 @@
 					{/if}
 				</div>
 
-				<div class="file-info">SvelteFrame</div>
+				<div class="file-info">{appName}</div>
 
 				<div class="right-controls">
-					<a href="/svelteframe/portal" class="user-portal-link">
-						{user?.email || user?.username || 'User'}
+					<a href="/svelteframe/portal" class="user-portal-link" on:click={closeMenu}>
+						{user?.displayName || user?.username || 'User'}
 					</a>
 				</div>
 			</div>

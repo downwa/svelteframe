@@ -3,11 +3,10 @@
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
 	import path from 'path-browserify';
-	import { debugLog, debugError } from '../../lib/server/debug';
+	import { debugLog, debugError } from '../../lib/debug';
 	import PropertyEditor from '../../_components/PropertyEditor.svelte';
 	import BlockCanvas from '../../_components/BlockCanvas.svelte';
 	import ManualCKEditor from '../../_components/ManualCKEditor.svelte';
-	import html2canvas from 'html2canvas';
 
 	let isLoading = true;
 	let parsedData: any = null;
@@ -728,12 +727,7 @@
 		color: #f44336;
 		padding: 2rem;
 	}
-	.no-selection-pane {
-		display: grid;
-		place-content: center;
-		color: #888;
-		width: 100%;
-	}
+	/* Removed unused .no-selection-pane CSS */
 	.modal-backdrop {
 		position: absolute;
 		top: 0;
@@ -763,10 +757,7 @@
 		gap: 1rem;
 		margin-top: 1.5rem;
 	}
-	.context-menu button:hover:not(:disabled) {
-		background-color: #007acc;
-		color: white;
-	}
+	/* Removed unused context-menu hover CSS */
 
 	.preview-pane {
 		width: 100%;
@@ -787,36 +778,5 @@
 		border: none;
 		border-top: 1px solid #555;
 		cursor: pointer;
-	}
-
-	.nav-controls {
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-		margin-right: 1rem;
-	}
-	.nav-group {
-		display: flex;
-		align-items: center;
-		background: #444;
-		border-radius: 4px;
-		overflow: hidden;
-	}
-	.nav-btn {
-		padding: 4px 10px;
-		background: #444;
-		color: white;
-		border: none;
-		cursor: pointer;
-		font-weight: bold;
-	}
-	.nav-btn:hover {
-		background: #555;
-	}
-	.nav-label {
-		color: #ccc;
-		font-size: 0.8rem;
-		padding: 0 5px;
-		font-family: sans-serif;
 	}
 </style>

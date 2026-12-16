@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { createEventDispatcher, onMount, onDestroy } from 'svelte';
 	import path from 'path-browserify';
-	import { debugError } from '../lib/server/debug';
+	import { debugError } from '../lib/debug';
 
 	type FileEntry = {
 		path: string;
@@ -140,6 +140,61 @@
 		closeContextMenu();
 	}
 
+	async function handleDelete() {
+		if (!contextFile) return;
+		if (!confirm(`Are you sure you want to delete ${contextFile.name}? This cannot be undone.`))
+			return;
+
+		try {
+			const res = await fetch('/svelteframe/api/files', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'delete',
+					filePath: contextFile.path
+				})
+			});
+			if (res.ok) {
+				window.location.reload();
+			} else {
+				const err = await res.json();
+				throw new Error(err.message);
+			}
+		} catch (e) {
+			debugError('Delete failed', e);
+			alert(`Error deleting file: ${e}`);
+		}
+		closeContextMenu();
+	}
+
+	async function handleRename() {
+		if (!contextFile) return;
+		const newName = prompt('Enter new filename/path:', contextFile.path);
+		if (!newName || newName === contextFile.path) return;
+
+		try {
+			const res = await fetch('/svelteframe/api/files', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					action: 'rename',
+					oldPath: contextFile.path,
+					newPath: newName
+				})
+			});
+			if (res.ok) {
+				window.location.reload();
+			} else {
+				const err = await res.json();
+				throw new Error(err.message);
+			}
+		} catch (e) {
+			debugError('Rename failed', e);
+			alert(`Error renaming file: ${e}`);
+		}
+		closeContextMenu();
+	}
+
 	onMount(() => {
 		window.addEventListener('click', closeContextMenu);
 		return () => window.removeEventListener('click', closeContextMenu);
@@ -152,22 +207,44 @@
 		style="top: {menuY}px; left: {menuX}px;"
 		on:click|stopPropagation
 		on:contextmenu|preventDefault
+		on:keydown={(e) => {
+			if (e.key === 'Escape') closeContextMenu();
+		}}
+		role="menu"
+		tabindex="-1"
 	>
+		<button class="menu-item" on:click={handleRename}>Rename...</button>
+		<button class="menu-item danger" on:click={handleDelete}>Delete</button>
+
 		<div
-			class="menu-item"
+			class="menu-item has-submenu"
 			class:disabled={backupFiles.length === 0}
 			on:mouseenter={() => (showRestoreSubMenu = backupFiles.length > 0)}
 			on:mouseleave={() => (showRestoreSubMenu = false)}
+			on:keydown={(e) => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					showRestoreSubMenu = backupFiles.length > 0;
+				}
+				if (e.key === 'ArrowRight' && backupFiles.length > 0) {
+					showRestoreSubMenu = true;
+				}
+			}}
+			role="menuitem"
+			aria-haspopup="true"
+			aria-expanded={showRestoreSubMenu}
+			tabindex={backupFiles.length > 0 ? 0 : -1}
 		>
 			Restore ›
 			{#if showRestoreSubMenu}
-				<div class="sub-menu">
+				<div class="sub-menu" role="menu">
 					{#each backupFiles as backup}
 						<button class="menu-item" on:click={() => handleRestore(backup)}>
 							{backup.replace(`_${contextFile.name}`, '')}
 						</button>
 					{/each}
 				</div>
+			{:else}
+				<span class="sr-only">Restore menu is closed</span>
 			{/if}
 		</div>
 	</div>
@@ -362,5 +439,11 @@
 		min-width: 150px;
 		z-index: 2001;
 		box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+	}
+	.menu-item.danger {
+		color: #ef4444;
+	}
+	.menu-item.danger:hover {
+		background: #fee2e2;
 	}
 </style>

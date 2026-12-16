@@ -5,7 +5,7 @@ import { json, error } from '@sveltejs/kit';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
 
 // GET /svelteframe/api/files/content?path=<filepath>
-export async function GET({ url, locals }) {
+export async function GET({ url, locals }: any) {
   const filePath = url.searchParams.get('path');
   if (!filePath) {
     throw error(400, 'File path is required');
@@ -30,7 +30,7 @@ export async function GET({ url, locals }) {
 }
 
 // POST /svelteframe/api/files/content
-export async function POST({ request, locals }) {
+export async function POST({ request, locals }: any) {
   const { path: filePath, content } = await request.json();
   if (!filePath || content === undefined) {
     throw error(400, 'File path and content are required');
@@ -58,7 +58,29 @@ export async function POST({ request, locals }) {
       await writeFileAtomic(resolvedPath, content, 'utf-8');
     });
 
-    return json({ success: true });
+    // --- NEW: Multi-Stage PR Flow ---
+    const DEPLOY_STAGE = process.env.DEPLOY_STAGE;
+    if (DEPLOY_STAGE === 'pre-dev') {
+      try {
+        const { createPullRequest } = await import('$routes/svelteframe/lib/server/git-utils');
+        // The filePath passed here is relative to the project root (e.g. src/routes/...)
+        const pr = await createPullRequest(filePath, content, `Content update for ${filePath}`);
+        return json({
+          success: true,
+          message: 'Saved to disk and created Pull Request.',
+          prUrl: pr.html_url
+        });
+      } catch (gitErr: any) {
+        console.error('[ContentAPI] Failed to create PR:', gitErr);
+        // We still return success:true because it WAS saved to disk, but warn about the PR
+        return json({
+          success: true,
+          message: 'Saved to disk, but failed to create PR: ' + gitErr.message
+        });
+      }
+    }
+
+    return json({ success: true, message: 'File saved successfully.' });
   } catch (e) {
     throw error(500, 'Failed to save file');
   }

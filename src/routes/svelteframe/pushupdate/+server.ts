@@ -27,8 +27,8 @@ async function copyDir(src: string, dest: string) {
 export const POST: RequestHandler = async ({ request, locals }) => {
     // 1. Verify specific virtual SuperAdmin permission
     const { hasPermission } = await import('$routes/svelteframe/lib/client/access');
-    if (!locals.user || !hasPermission(locals.user, 'virtual:superadmin', 'W')) {
-        return json({ message: 'Unauthorized: Requires virtual:superadmin access' }, { status: 403 });
+    if (!locals.user || !hasPermission(locals.user, '/', 'A')) {
+        return json({ message: 'Unauthorized: Requires Administrator access at the root (/)' }, { status: 403 });
     }
 
     const data = await request.formData();
@@ -97,8 +97,27 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         // Note: src/lib/portal-actions is intentionally excluded as it is user-land data
         await copyDir('src/routes/svelteframe', path.join(absoluteTarget, 'src/routes/svelteframe'));
 
-        // 5. Copy specific source tree components
-        const srcTreeFiles = ['hooks.server.ts', 'app.d.ts', 'app.html'];
+        // 5. Generate svelteframe-only hooks.server.ts (omit non-svelteframe imports)
+        const hooksContent = `// FILE: src/hooks.server.ts
+//
+import 'reflect-metadata';
+import { handleAuth } from '$routes/svelteframe/lib/AuthHelper';
+import '$routes/svelteframe/lib/server/startup'; // This line runs the startup check
+
+console.log('svelteframe: hooks.server.ts module loaded.');
+
+/**
+ * This handle function delegates all SvelteFrame-related authentication
+ * and authorization to the AuthHelper library.
+ */
+export const handle = handleAuth;
+`;
+        const hooksDestPath = path.join(absoluteTarget, 'src', 'hooks.server.ts');
+        await fs.mkdir(path.dirname(hooksDestPath), { recursive: true });
+        await fs.writeFile(hooksDestPath, hooksContent);
+
+        // Copy remaining src tree files (excluding hooks.server.ts which was generated above)
+        const srcTreeFiles = ['app.d.ts', 'app.html'];
         for (const file of srcTreeFiles) {
             const p = path.join('src', file);
             if (existsSync(p)) {
@@ -110,7 +129,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
         // 6. Copy root configuration files
         const rootConfigs = [
-            'Dockerfile', 'Makefile', 'README.md', 'bun.lock', 'eslint.config.js',
+            'Dockerfile', 'Makefile', 'bun.lock', 'eslint.config.js',
             'package.json', 'playwright.config.ts', 'postcss.config.js',
             'svelte.config.js', 'tailwind.config.js', 'tsconfig.json', 'vite.config.ts'
         ];
@@ -128,7 +147,16 @@ export const POST: RequestHandler = async ({ request, locals }) => {
             }
         }
 
-        // 7. Create/Verify Redirect Page
+        // 7. Copy SvelteFrame Documentation
+        const docs = ['README.svelteframe.md', 'DEVELOPMENT.svelteframe.md'];
+        for (const doc of docs) {
+            const srcDoc = path.join('src/routes/svelteframe', doc);
+            if (existsSync(srcDoc)) {
+                await fs.copyFile(srcDoc, path.join(absoluteTarget, doc));
+            }
+        }
+
+        // 8. Create/Verify Redirect Page
         const routesDir = path.join(absoluteTarget, 'src/routes');
         await fs.mkdir(routesDir, { recursive: true });
         await fs.writeFile(path.join(routesDir, '+page.svelte'),

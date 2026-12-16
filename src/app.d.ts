@@ -12,9 +12,13 @@ declare global {
     // interface Error {}
     interface Locals {
       user: User;
+      sessionId?: string;
     }
     // interface PageData {}
     // interface Platform {}
+  }
+  interface Window {
+    recognition: any;
   }
 }
 

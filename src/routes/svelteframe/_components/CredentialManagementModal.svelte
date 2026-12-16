@@ -9,6 +9,7 @@
 	const dispatch = createEventDispatcher();
 
 	let changed = false;
+	let isBackdropMouseDown = false;
 	function close() {
 		show = false;
 		dispatch('close', { changed });
@@ -47,8 +48,21 @@
 </script>
 
 {#if show && user}
-	<div class="modal-backdrop" on:click={close}>
-		<div class="modal-content" on:click|stopPropagation>
+	<div
+		class="modal-backdrop"
+		on:mousedown={(e) => e.target === e.currentTarget && (isBackdropMouseDown = true)}
+		on:mouseup={(e) => {
+			if (isBackdropMouseDown && e.target === e.currentTarget) close();
+			isBackdropMouseDown = false;
+		}}
+		on:keydown={(e) => e.key === 'Escape' && close()}
+		role="dialog"
+		aria-modal="true"
+		tabindex="-1"
+	>
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<div class="modal-content" on:click|stopPropagation role="document">
 			<header>
 				<h2>Manage Credentials for {user.displayName || user.username}</h2>
 				<button class="close-btn" on:click={close}>&times;</button>
@@ -72,10 +86,24 @@
 								<tr>
 									<td title={cred.credentialID}>{formatId(cred.credentialID)}</td>
 									<td>
-										{#if cred.supportsPRF}
-											<span title="Supports PRF">🔒 PRF</span>
+										{#if (cred as any).usesPRF}
+											<span title="This passkey is used for hardware-backed encryption (PRF)"
+												>🔒 PRF</span
+											>
+										{:else if cred.supportsPRF}
+											<span
+												title="This passkey supports PRF (hardware-backed encryption) but it is not currently used."
+												>✨ PRF</span
+											>
+										{:else if (user as any).hasRecoveryPassword}
+											<span title="This credential uses a recovery password for encryption"
+												>🔐 Recovery</span
+											>
 										{:else}
-											<span title="Recovery Password used for encryption">🗝️ Recovery</span>
+											<span
+												title="This credential supports using a recovery password for encryption"
+												>🗝️ Recovery</span
+											>
 										{/if}
 									</td>
 									<td>{formatDate(cred.lastUsedAt)}</td>

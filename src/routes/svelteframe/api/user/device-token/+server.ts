@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
     }
 
     try {
-        const { wrappedMEK, duration = 900 } = await request.json(); // Default 15 minutes
+        const { wrappedMEK, reauthToken, duration = 900 } = await request.json(); // Default 15 minutes
         console.log(`[DeviceToken:POST] Creating token for ${session.username}`);
 
         const user = await getUserByUsername(session.username);
@@ -35,7 +35,25 @@ export const POST: RequestHandler = async ({ cookies, request }) => {
             return json({ error: 'User not found' }, { status: 404 });
         }
 
-        // Backfill ID if missing (migration support)
+        // --- NEW: Validation of Re-authentication Token ---
+        if (!reauthToken || reauthToken !== user.addDeviceToken) {
+            console.warn(`[DeviceToken:POST] Re-auth token mismatch or missing for ${user.username}`);
+            return json({ error: 'Re-authentication required' }, { status: 403 });
+        }
+
+        // Check if re-auth token is recent (within 5 minutes)
+        const tokenAge = Date.now() - (user.addDeviceTokenTimestamp || 0);
+        if (tokenAge > 5 * 60 * 1000) {
+            console.warn(`[DeviceToken:POST] Re-auth token expired for ${user.username}`);
+            return json({ error: 'Re-authentication session expired' }, { status: 403 });
+        }
+
+        // Clear the re-auth token so it can't be reused
+        user.addDeviceToken = undefined;
+        user.addDeviceTokenTimestamp = undefined;
+        await saveUser(user);
+
+        // --- Backfill ID if missing (migration support) ---
         if (!user.id) {
             user.id = crypto.randomUUID();
             await saveUser(user);

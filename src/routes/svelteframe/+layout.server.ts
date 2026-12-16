@@ -1,14 +1,10 @@
 export const load = async ({ locals }) => {
+    const { isEditable } = await import('$routes/svelteframe/lib/server/file-utils');
+    const editable = isEditable();
+
     if (locals.user) {
-        /*
-          virtual:svelteframe/edit/html
-          virtual:svelteframe/edit/script-props
-          virtual:svelteframe/edit/style
-        */
-        // const { hasPermission } = await import('$routes/svelteframe/lib/client/access');
-        // const canEditAny = hasPermission(locals.user, 'src/routes/svelteframe/', 'W');
-        // console.log('canEditAny', canEditAny);
         return {
+            isEditable: editable,
             user: {
                 username: locals.user.username,
                 displayName: locals.user.displayName,
@@ -18,5 +14,8 @@ export const load = async ({ locals }) => {
             }
         };
     }
-    return { user: null };
+    return {
+        isEditable: editable,
+        user: null
+    };
 };

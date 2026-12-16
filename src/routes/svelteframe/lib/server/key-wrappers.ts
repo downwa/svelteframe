@@ -4,13 +4,18 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { writeFileAtomic, withFileLock } from './file-utils';
 
+import { getObfuscatedUsername } from './auth';
+
 const DATA_USERS_DIR = path.join(process.cwd(), 'data/users');
 // Helper to get key wrappers path
-const getKeyWrappersPath = (username: string) => path.join(DATA_USERS_DIR, `keys-${username}.json`);
+const getKeyWrappersPath = (username: string) => {
+    const id = username.includes('@') ? getObfuscatedUsername(username) : username;
+    return path.join(DATA_USERS_DIR, `keys-${id}.json`);
+};
 
 export interface KeyWrapper {
     id: string;
-    type: 'PRF' | 'RECOVERY_PASSWORD' | 'BACKUP';
+    type: 'PRF' | 'RECOVERY_PASSWORD' | 'BACKUP' | 'PASSTHROUGH';
     wrappedKeyBytes: string; // Base64 encoded
     salt?: string; // Base64 encoded, for RECOVERY_PASSWORD type
     credentialId?: string; // For PRF type - which credential this is tied to
@@ -35,7 +40,10 @@ export async function getKeyWrappers(username: string): Promise<KeyWrapper[]> {
     try {
         const data = await fs.readFile(keysPath, 'utf-8');
         const file: KeyWrappersFile = JSON.parse(data);
-        return file.wrappers;
+        // Return latest first
+        return file.wrappers.sort((a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
     } catch (error: any) {
         if (error.code === 'ENOENT') {
             console.log(`[KeyWrappers] File not found: ${keysPath}`);
@@ -61,7 +69,16 @@ export async function saveKeyWrapper(
     const keysPath = getKeyWrappersPath(username);
 
     await withFileLock(`keys:${username}`, async () => {
-        const wrappers = await getKeyWrappers(username);
+        let wrappers = await getKeyWrappers(username);
+
+        // Remove existing wrappers of the same type (except PRF where credentialId must match)
+        wrappers = wrappers.filter(w => {
+            if (w.type === 'PRF') {
+                return w.credentialId !== wrapper.credentialId;
+            }
+            return w.type !== wrapper.type;
+        });
+
         wrappers.push(wrapper);
 
         const file: KeyWrappersFile = { userId, wrappers };
@@ -86,6 +103,30 @@ export async function deleteKeyWrapper(username: string, wrapperId: string): Pro
         file.wrappers = file.wrappers.filter((w) => w.id !== wrapperId);
 
         await writeFileAtomic(keysPath, JSON.stringify(file, null, 2));
+    });
+}
+
+/**
+ * Clear all secure key wrappers (PRF and RECOVERY_PASSWORD) for a user.
+ * 
+ * @param username - The user's email/username
+ */
+export async function clearSecureWrappers(username: string): Promise<void> {
+    const keysPath = getKeyWrappersPath(username);
+
+    await withFileLock(`keys:${username}`, async () => {
+        try {
+            const data = await fs.readFile(keysPath, 'utf-8');
+            const file: KeyWrappersFile = JSON.parse(data);
+
+            file.wrappers = file.wrappers.filter(
+                (w) => w.type !== 'RECOVERY_PASSWORD' && w.type !== 'PRF'
+            );
+
+            await writeFileAtomic(keysPath, JSON.stringify(file, null, 2));
+        } catch (error: any) {
+            if (error.code !== 'ENOENT') throw error;
+        }
     });
 }
 

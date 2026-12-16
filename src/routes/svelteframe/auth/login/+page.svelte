@@ -15,10 +15,13 @@
 	} from '$routes/svelteframe/lib/client/crypto';
 	import { page } from '$app/stores';
 	import { onMount } from 'svelte';
+	import { debugLog } from '$routes/svelteframe/lib/debug';
+	import { env } from '$env/dynamic/public';
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import UnlockVaultModal from '../../_components/UnlockVaultModal.svelte';
 
 	export let data; // From +page.server.ts
-	$: pageTitle = `SvelteFrame Login (${data.siteName})`;
+	$: pageTitle = `${appName} Login (${data.siteName})`;
 
 	let username = '';
 	let errorMsg = '';
@@ -26,8 +29,30 @@
 	let isLoading = false;
 	let rememberMe = false;
 	let showUnlockModal = false;
+	// serverUsername always holds the obfuscated server-side hash (from ?username= url param).
+	// It is the stable key used for MEK storage, regardless of whether we display the real email.
+	let serverUsername = '';
 
-	async function finalizeLogin(mek: CryptoKey | null) {
+	let rememberedUsernames: string[] = [];
+	let selectedUser = '';
+	let showDropdown = false;
+
+	$: {
+		if (selectedUser === 'NEW_USER') {
+			username = '';
+			showDropdown = false;
+		} else if (selectedUser) {
+			username = selectedUser;
+		}
+	}
+
+	async function finalizeLogin(
+		mek: CryptoKey | null,
+		silent: boolean = false
+	): Promise<{ success: boolean; error?: string }> {
+		let decryptionSuccess = true;
+		let decryptionError = '';
+
 		// Step 4: If MEK available, fetch and decrypt user data
 		if (mek) {
 			try {
@@ -37,7 +62,6 @@
 
 					if (encryptedData && iv) {
 						// Reconstruct the encrypted blob (IV + ciphertext)
-						// iv and encryptedData (from server) are URL-safe base64 strings
 						const ivBuf = base64URLStringToBuffer(iv);
 						const cipherBuf = base64URLStringToBuffer(encryptedData);
 
@@ -50,41 +74,130 @@
 
 						// Decrypt directly with the buffer to avoid re-encoding issues
 						const decrypted = await decryptData(mek, combined);
-						console.log('[Login] User data decrypted successfully');
-
-						// Store decrypted data in sessionStorage
-						sessionStorage.setItem('decryptedUserData', JSON.stringify(decrypted));
 					}
 				}
-			} catch (e) {
+			} catch (e: any) {
 				console.error('[Login] Failed to decrypt user data:', e);
+				decryptionError = e.message;
+				decryptionSuccess = false;
+
+				// If we are in silent vetting mode, just return failure without side effects
+				if (silent) return { success: false, error: decryptionError };
+
+				errorMsg = `Decryption failed: ${e.message}. Your stored security key might be invalid.`;
+				// If we have a MEK but decryption failed, it's likely a stale key.
+				if (mek) return { success: false, error: decryptionError };
 			}
 
 			// Ensure MEK is stored even if data decryption fails or no data exists yet
 			try {
 				const mekStr = await exportKeyAsBase64(mek);
-				sessionStorage.setItem('MEK', mekStr);
+				// Always scope by the server-side obfuscated hash so the portal can find it.
+				const storageKey = serverUsername || username;
+				localStorage.setItem(`MEK_${storageKey}`, mekStr);
+				sessionStorage.setItem(`MEK_${storageKey}`, mekStr);
+				sessionStorage.setItem('MEK', mekStr); // Generic fallback
 			} catch (e) {
 				console.error('[Login] Failed to export MEK:', e);
 			}
 		} else {
 			console.log('[Login] No MEK available, user data will not be decrypted');
+			decryptionSuccess = false;
 		}
+
+		// If we are just vetting, don't redirect yet
+		if (silent) return { success: decryptionSuccess, error: decryptionError };
 
 		// Step 5: Handle remember me and reload
 		if (rememberMe) {
 			setCookie('svelteframe_username', username, 30);
+			saveUsername(username);
 		} else {
-			setCookie('svelteframe_username', '', -1);
+			// Set as session cookie (no days specified)
+			setCookie('svelteframe_username', username, 0);
+			removeUsername(username);
 		}
 
-		window.location.href = '/svelteframe/portal';
+		console.log('[Login] Authentication successful. Redirecting to portal...');
+		const redirectUrl =
+			$page.url.searchParams.get('redirect') ||
+			$page.url.searchParams.get('redirectTo') ||
+			'/svelteframe/portal';
+		window.location.href = redirectUrl;
+		return { success: decryptionSuccess };
 	}
 
 	function handleUnlockSuccess(event: CustomEvent) {
 		const { mek } = event.detail;
 		showUnlockModal = false;
 		finalizeLogin(mek);
+	}
+
+	async function handleDiscardEncryption() {
+		try {
+			// 1. Clear all secure wrappers (PRF and RECOVERY_PASSWORD)
+			console.log('[Login] Transitioning to Standard Security (clearing all secure wrappers)...');
+			await fetch('/svelteframe/api/user/key-wrappers', {
+				method: 'DELETE',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ clearAllSecure: true })
+			});
+
+			// 2. Generate a NEW random MEK since the old one is lost
+			console.log('[Login] Generating new MEK for Standard Security...');
+			const newMek = await window.crypto.subtle.generateKey(
+				{ name: 'AES-GCM', length: 256 },
+				true,
+				['encrypt', 'decrypt']
+			);
+			const newMekB64 = await exportKeyAsBase64(newMek);
+
+			// 3. Save as PASSTHROUGH wrapper
+			await fetch('/svelteframe/api/user/key-wrappers', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					type: 'PASSTHROUGH',
+					wrappedKeyBytes: newMekB64
+				})
+			});
+
+			// 4. Clear old encrypted data on the server (which can't be decrypted anyway)
+			const formData = new FormData();
+			formData.append('username', username);
+			formData.append('clearEncryptedData', 'true');
+			formData.append('displayName', username);
+
+			const response = await fetch('/svelteframe/portal?/updateProfile', {
+				method: 'POST',
+				body: formData
+			});
+
+			if (response.ok) {
+				const result = await response.json();
+				// SvelteKit action results are objects: { type: 'success' | 'failure' | 'error', ... }
+				if (result.type === 'success') {
+					console.log('[Login] Encrypted data successfully cleared from server.');
+				} else {
+					console.warn('[Login] Server responded to data clear with non-success:', result);
+				}
+			} else {
+				console.error('[Login] Network error or server crash while clearing encrypted data');
+			}
+
+			// 5. Clear local storage state and finalize with NEW MEK
+			const storageKey = serverUsername || username;
+			localStorage.removeItem(`MEK_${storageKey}`);
+			localStorage.setItem(`MEK_${storageKey}`, newMekB64);
+			sessionStorage.setItem(`MEK_${storageKey}`, newMekB64);
+			sessionStorage.setItem('MEK', newMekB64);
+
+			showUnlockModal = false;
+			await finalizeLogin(newMek);
+		} catch (e: any) {
+			console.error('[Login] Discard encryption error:', e);
+			alert(`Failed to remove encryption: ${e.message}`);
+		}
 	}
 
 	function setCookie(name: string, value: string, days: number) {
@@ -108,18 +221,142 @@
 		return null;
 	}
 
-	onMount(() => {
+	function loadRememberedUsernames() {
+		const stored = localStorage.getItem('svelteframe_remembered_usernames');
+		if (stored) {
+			try {
+				rememberedUsernames = JSON.parse(stored);
+			} catch (e) {
+				console.error('[Login] Failed to parse remembered usernames:', e);
+			}
+		}
+	}
+
+	function saveUsername(user: string) {
+		loadRememberedUsernames();
+		const index = rememberedUsernames.indexOf(user);
+		if (index !== -1) {
+			rememberedUsernames.splice(index, 1);
+		}
+		rememberedUsernames.unshift(user);
+		localStorage.setItem('svelteframe_remembered_usernames', JSON.stringify(rememberedUsernames));
+	}
+
+	function removeUsername(user: string) {
+		loadRememberedUsernames();
+		const index = rememberedUsernames.indexOf(user);
+		if (index !== -1) {
+			rememberedUsernames.splice(index, 1);
+			localStorage.setItem('svelteframe_remembered_usernames', JSON.stringify(rememberedUsernames));
+		}
+	}
+
+	function removeCurrentLogin() {
+		if (!username) return;
+
+		const toRemove = username;
+
+		// 1. Remove from remembered list
+		removeUsername(toRemove);
+		rememberedUsernames = [...rememberedUsernames]; // trigger reactivity
+
+		// 2. Clear associated keys/data from storage
+		const storageKey = serverUsername || toRemove;
+		localStorage.removeItem(`MEK_${storageKey}`);
+		sessionStorage.removeItem(`MEK_${storageKey}`);
+		// Also clear display-email-keyed entries that may exist from older code
+		if (storageKey !== toRemove) {
+			localStorage.removeItem(`MEK_${toRemove}`);
+			sessionStorage.removeItem(`MEK_${toRemove}`);
+		}
+		// Clear cookies
+		setCookie('svelteframe_username', '', -1);
+
+		// 3. Re-select top item or reset
+		if (rememberedUsernames.length > 0) {
+			username = rememberedUsernames[0];
+			selectedUser = username;
+		} else {
+			username = '';
+			selectedUser = 'NEW_USER';
+			showDropdown = false;
+		}
+	}
+
+	/**
+	 * Matches the server-side obfuscation logic in auth.ts
+	 */
+	async function obfuscateEmail(email: string): Promise<string> {
+		const normalized = email.toLowerCase().trim();
+		const parts = normalized.split('@');
+		if (parts.length !== 2) return normalized;
+
+		const [userPart, domainPart] = parts;
+		const prefix = userPart.charAt(0) + userPart.charAt(userPart.length - 1) + domainPart.charAt(0);
+
+		// Hash using Web Crypto API
+		const msgUint8 = new TextEncoder().encode(normalized);
+		const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+		const hashArray = Array.from(new Uint8Array(hashBuffer));
+		const hashHex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+
+		return `${prefix}-${hashHex.substring(0, 16)}`;
+	}
+
+	onMount(async () => {
+		loadRememberedUsernames();
 		const rememberedUser = getCookie('svelteframe_username');
-		if (rememberedUser) {
-			username = rememberedUser;
+
+		if (rememberedUser && !rememberedUsernames.includes(rememberedUser)) {
+			rememberedUsernames.unshift(rememberedUser);
+			localStorage.setItem('svelteframe_remembered_usernames', JSON.stringify(rememberedUsernames));
+		}
+
+		if (rememberedUsernames.length > 0) {
+			username = rememberedUsernames[0];
+			selectedUser = username;
 			rememberMe = true;
+			showDropdown = true;
 		}
-		const urlUsername = $page.url.searchParams.get('username');
-		if (urlUsername) {
+
+		const params = $page.url.searchParams;
+		const urlUsername = params.get('username');
+
+		// Always capture the server's obfuscated hash for storage keying
+		if (urlUsername) serverUsername = urlUsername;
+
+		// --- NEW: Check for email in URL fragment (PII safe flow) ---
+		const hashParams = new URLSearchParams(window.location.hash.substring(1));
+		const fragmentEmail = hashParams.get('username');
+
+		if (fragmentEmail && urlUsername) {
+			// Safety Check: Verify the fragment email matches the server-provided hash
+			const computedHash = await obfuscateEmail(fragmentEmail);
+			if (computedHash === urlUsername) {
+				username = fragmentEmail; // Display the real email
+				selectedUser = username;
+				showDropdown = false; // Hide dropdown for verification flow to show cleartext email
+				debugLog(`[Login] PII Verification Successful: ${fragmentEmail}`);
+			} else {
+				console.warn(
+					`[Login] PII Mismatch! Fragment: ${fragmentEmail}, Server Hash: ${urlUsername}. Falling back to hash.`
+				);
+				username = urlUsername;
+				selectedUser = username;
+				showDropdown = true;
+				errorMsg = 'Tampering detected: The provided email does not match the login record.';
+			}
+		} else if (urlUsername) {
+			saveUsername(urlUsername);
+			rememberedUsernames = [...rememberedUsernames]; // trigger reactivity
 			username = urlUsername;
+			selectedUser = username;
+			showDropdown = true;
 		}
-		if ($page.url.searchParams.get('verified') === 'true') {
+
+		if (params.get('verified') === 'true') {
 			successMsg = 'You have successfully created a Passkey and can login with it.';
+			rememberMe = true;
 		}
 	});
 
@@ -155,9 +392,6 @@
 			}
 
 			const credId = options.allowCredentials?.[0]?.id || 'none';
-			// alert(
-			// 	`DEBUG: Auth options.\nrpId: ${options.rpId}\ncreds: ${options.allowCredentials?.length}\nUV: ${options.userVerification}\nPRF: ${!!options.extensions?.prf}\nHost: ${window.location.hostname}\nID: ${credId.substring(0, 10)}...`
-			// );
 
 			// Perform WebAuthn assertion
 			let assertion;
@@ -198,7 +432,7 @@
 				// 			}
 				// 		}
 				// 	} else {
-				alert(`DEBUG: Attempt failed with ${err.name}: ${err.message}`);
+				errorMsg = `Login session error: ${err.name} - ${err.message}`;
 				throw err;
 				// 	}
 			}
@@ -264,20 +498,55 @@
 				}
 			}
 
-			// Try 2: Check sessionStorage (from recent registration)
+			// Try 2: Check localStorage (stale keys may exist here)
 			if (!mek) {
-				const storedMEK = sessionStorage.getItem('MEK');
-				if (storedMEK) {
+				// Try both scoped keys: server hash and display email (for older stored entries)
+				const storageKey = serverUsername || username;
+				const storedMEKStr =
+					localStorage.getItem(`MEK_${storageKey}`) ||
+					(storageKey !== username ? localStorage.getItem(`MEK_${username}`) : null);
+				if (storedMEKStr) {
 					try {
-						mek = await importKeyFromBase64(storedMEK);
-						console.log('[Login] MEK retrieved from sessionStorage');
+						const tempMek = await importKeyFromBase64(storedMEKStr);
+						console.log('[Login] Vetting MEK from localStorage...');
+						const { success } = await finalizeLogin(tempMek, true); // Silent vetting
+						if (success) {
+							mek = tempMek;
+							console.log('[Login] MEK from localStorage verified!');
+						} else {
+							console.warn('[Login] Stale/invalid MEK found in localStorage. Clearing it.');
+							localStorage.removeItem(`MEK_${storageKey}`);
+							localStorage.removeItem(`MEK_${username}`);
+						}
 					} catch (e) {
-						console.error('[Login] Failed to import MEK from sessionStorage:', e);
+						console.error('[Login] Failed to import/vet MEK from localStorage:', e);
+						localStorage.removeItem(`MEK_${storageKey}`);
+						localStorage.removeItem(`MEK_${username}`);
 					}
 				}
 			}
 
-			// Try 3: Prompt for recovery password
+			// Try 3: Check for PASSTHROUGH wrapper (no password needed)
+			if (!mek && wrappers) {
+				const passthroughWrapper = wrappers.find((w: any) => w.type === 'PASSTHROUGH');
+				if (passthroughWrapper) {
+					try {
+						const tempMek = await importKeyFromBase64(passthroughWrapper.wrappedKeyBytes);
+						console.log('[Login] Vetting MEK from PASSTHROUGH wrapper...');
+						const { success } = await finalizeLogin(tempMek, true); // Silent vetting
+						if (success) {
+							mek = tempMek;
+							console.log('[Login] MEK from PASSTHROUGH wrapper verified!');
+						} else {
+							console.warn('[Login] MEK from PASSTHROUGH wrapper failed validation.');
+						}
+					} catch (e) {
+						console.error('[Login] Failed to import/vet MEK from PASSTHROUGH:', e);
+					}
+				}
+			}
+
+			// Try 4: Prompt for recovery password
 			if (!mek && wrappers) {
 				const passwordWrapper = wrappers.find((w: any) => w.type === 'RECOVERY_PASSWORD');
 				if (passwordWrapper) {
@@ -287,7 +556,7 @@
 				}
 			}
 
-			// Finalize immediately if we have MEK or if no recovery option exists
+			// Finalize: Redirect to portal regardless of decryption success (mirroring refresh behavior)
 			await finalizeLogin(mek);
 		} catch (err: any) {
 			errorMsg = err.message;
@@ -300,16 +569,41 @@
 <div class="auth-container">
 	<h1>{pageTitle}</h1>
 	<form on:submit|preventDefault={handleLogin}>
-		<input
-			type="text"
-			bind:value={username}
-			placeholder="Enter username (email)"
-			disabled={isLoading}
-		/>
-		<label class="remember-me">
-			<input type="checkbox" bind:checked={rememberMe} />
-			Remember me
-		</label>
+		<div class="username-group">
+			{#if showDropdown && rememberedUsernames.length > 1}
+				<select bind:value={selectedUser} disabled={isLoading} class="user-select">
+					{#each rememberedUsernames as user}
+						<option value={user}>{user}</option>
+					{/each}
+					<option value="NEW_USER">(Enter User)</option>
+				</select>
+			{:else}
+				<input
+					type="text"
+					bind:value={username}
+					placeholder="Enter username (email)"
+					disabled={isLoading}
+				/>
+			{/if}
+		</div>
+		<div class="options-row">
+			<label class="remember-me">
+				<input type="checkbox" bind:checked={rememberMe} />
+				Remember me
+			</label>
+			<div class="options-actions">
+				{#if showDropdown && selectedUser !== 'NEW_USER'}
+					<button type="button" class="link-button danger" on:click={removeCurrentLogin}>
+						Remove login
+					</button>
+				{/if}
+				{#if !showDropdown && rememberedUsernames.length > 1}
+					<button type="button" class="link-button" on:click={() => (showDropdown = true)}>
+						Other User
+					</button>
+				{/if}
+			</div>
+		</div>
 		<button type="submit" disabled={isLoading}>
 			{#if isLoading}Logging in...{:else}Login with Passkey{/if}
 		</button>
@@ -324,13 +618,15 @@
 </div>
 
 <UnlockVaultModal
-	bind:show={showUnlockModal}
+	show={showUnlockModal}
+	{username}
 	on:close={() => {
 		showUnlockModal = false;
 		// If they close without unlocking, proceed with locked state
 		finalizeLogin(null);
 	}}
 	on:unlocked={handleUnlockSuccess}
+	on:discard-encryption={handleDiscardEncryption}
 />
 
 <style>
@@ -364,6 +660,22 @@
 		padding: 10px;
 		border-radius: 4px;
 		font-size: 1rem;
+		width: 100%;
+		box-sizing: border-box;
+	}
+	.username-group {
+		width: 100%;
+	}
+	.user-select {
+		background-color: #3c3c3c;
+		color: #f0f0f0;
+		border: 1px solid #555;
+		padding: 10px;
+		border-radius: 4px;
+		font-size: 1rem;
+		cursor: pointer;
+		width: 100%;
+		box-sizing: border-box;
 	}
 	input::placeholder {
 		color: #888;
@@ -378,6 +690,35 @@
 	}
 	.remember-me input {
 		margin: 0;
+	}
+	.options-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		width: 100%;
+	}
+	.link-button {
+		background: none;
+		border: none;
+		color: #3794ff;
+		padding: 0;
+		font-size: 0.9rem;
+		cursor: pointer;
+		text-decoration: underline;
+	}
+	.link-button:hover {
+		color: #5aa9ff;
+	}
+	.link-button.danger {
+		color: #ff6b6b;
+	}
+	.link-button.danger:hover {
+		color: #ff8787;
+	}
+	.options-actions {
+		display: flex;
+		gap: 1rem;
+		align-items: center;
 	}
 	button {
 		background-color: #0e639c;

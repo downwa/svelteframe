@@ -26,7 +26,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         const { key, value } = await request.json();
 
         // Validate allowed keys to prevent arbitrary data injection
-        const allowedKeys = ['keepMenuActive', 'keepSidebarActive', 'theme', 'voiceEditModel'];
+        const allowedKeys = ['keepMenuActive', 'keepSidebarActive', 'theme', 'voiceEditModel', 'lastPushTarget'];
         if (!allowedKeys.includes(key)) {
             return json({ error: 'Invalid preference key' }, { status: 400 });
         }

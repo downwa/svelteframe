@@ -10,42 +10,39 @@ import {
   cleanupSessions
 } from '$routes/svelteframe/lib/server/auth';
 import { cleanupExpiredTokens } from '$routes/svelteframe/lib/server/device-tokens';
-import { sendVerificationEmail } from '$routes/svelteframe/lib/server/nodemailer-email';
+import { sendVerificationEmail } from '$routes/svelteframe/lib/server/email';
 // --- FIX: Import MODE for logging and debugLog ---
 import { env } from '$env/dynamic/private';
-import { debugLog } from '$routes/svelteframe/lib/server/debug';
+import { debugLog } from '$routes/svelteframe/lib/debug';
 import crypto from 'node:crypto';
+import { exec } from 'child_process';
+import { registerJob, initCronService } from '$lib/server/cronService';
 
 let initPromise: Promise<void> | null = null;
 let isInitialized = false;
 
+const CONFIG_FLAG_FILE = '.svelteframe-configured';
 
 /**
- * This function runs once on server startup. It handles the initial setup
- * of SvelteFrame, ensuring an admin user exists with proper permissions
- * and providing a verification link via console for Docker environments.
+ * Handles the creation and verification flow for the admin user.
+ * This is now separate from general startup logic so it can be called 
+ * manually if setup was JUST completed.
  */
-async function _initializeSvelteFrame(): Promise<boolean> {
-  debugLog('SvelteFrame: Attempting Initialization...');
-
+export async function createAdminUser(): Promise<string | null> {
+  debugLog('SvelteFrame: Ensuring Admin User exists...');
   const adminUsername = env.ADMINUSER || 'admin';
-  debugLog('Server starting in mode:', process.env.NODE_ENV ?? import.meta.env.MODE, '; Target Admin:', adminUsername);
-  debugLog('Using origin:', env.ORIGIN, '; RPID:', (env.RPID ?? env.RPID), '; ORIGINPORT:', (env.ORIGINPORT ?? env.ORIGINPORT));
 
   try {
     let user = await getUserByUsername(adminUsername);
     let isNewOrModified = false;
 
-    // 1. Create user if missing
     if (!user) {
       debugLog(`SvelteFrame: Admin user '${adminUsername}' not found. Creating...`);
-      // Use part before @ as display name, or the whole string
       const displayName = env.ADMIN_DISPLAY_NAME || adminUsername.split('@')[0] || adminUsername;
       user = await createUser(adminUsername, displayName);
       isNewOrModified = true;
     }
 
-    // 2. Ensure Admin Privileges (Write access to src/)
     if (!user.acl) user.acl = [];
     const hasSrcAccess = user.acl.some((entry) => entry.path === 'src/' && entry.permission === 'W');
 
@@ -55,27 +52,20 @@ async function _initializeSvelteFrame(): Promise<boolean> {
       isNewOrModified = true;
     }
 
-    // Save if we modified ACL or just created it (createUser saves, but we might have added ACL)
-    // Actually createUser saves with empty ACL. So we MUST save again if we added ACL.
     if (isNewOrModified) {
       await saveUser(user);
-      debugLog(`SvelteFrame: Saved updates for admin user '${adminUsername}'.`);
     }
 
-    // 3. Verification (The Docker User Experience)
     if (!user.verified) {
-      debugLog(`SvelteFrame: Admin user '${adminUsername}' is unverified.`);
-
       const token = crypto.randomBytes(32).toString('hex');
       user.verificationToken = token;
       user.tokenTimestamp = Date.now();
       await saveUser(user);
 
-      // Construct URL. Default to localhost if ORIGIN is missing (dev mode fallback)
-      const baseUrl = env.ORIGIN || 'http://localhost:3000';
+      const fallbackPort = env.ORIGINPORT || '5173';
+      const baseUrl = env.ORIGIN || `http://localhost:${fallbackPort}`;
       const verifyUrl = `${baseUrl}/svelteframe/auth/verify-email?token=${token}`;
 
-      // --- CRITICAL: Log URL to Console for Docker/Manual Setup ---
       console.log('\n================================================================');
       console.log(' svelteframe ADMIN SETUP REQUIRED');
       console.log('================================================================');
@@ -88,54 +78,100 @@ async function _initializeSvelteFrame(): Promise<boolean> {
       console.log('');
       console.log('================================================================\n');
 
-      // Also attempt to send email if configured, but don't fail init if it fails
       if (env.ORIGIN) {
         try {
-          await sendVerificationEmail(user, verifyUrl);
-          debugLog(`SvelteFrame: Verification email sent to ${adminUsername}.`);
+          // Fire and forget; do not await as SMTP hangs can block the entire app initialization 
+          // (including the AuthHelper initPromise which blocks ALL requests)
+          sendVerificationEmail(user, verifyUrl).catch(e =>
+            console.error('SvelteFrame: Background verification email failed:', e)
+          );
         } catch (emailErr) {
-          console.error('SvelteFrame: Failed to send verification email (check console logs for URL instead):', emailErr);
+          console.error('SvelteFrame: Failed to send verification email:', emailErr);
         }
       }
-    } else {
-      debugLog(`SvelteFrame: Admin user '${adminUsername}' is already verified.`);
+      return verifyUrl;
     }
-
-    return true;
-
+    return null;
   } catch (e) {
-    console.error('SvelteFrame: Critical Error during initialization:', e);
-    return false;
+    console.error('SvelteFrame: Error during admin user creation:', e);
+    return null;
   }
 }
 
+/**
+ * Opens the user's default browser to a specific URL.
+ */
+function openBrowser(url: string) {
+  try {
+    const platform = process.platform;
+    if (platform === 'win32') {
+      exec(`start ${url}`);
+    } else if (platform === 'darwin') {
+      exec(`open ${url}`);
+    } else {
+      exec(`xdg-open ${url}`);
+    }
+  } catch (e) {
+    // Silently fail if browser can't be opened
+  }
+}
+
+async function _initializeSvelteFrame() {
+  const flagPath = path.join(process.cwd(), CONFIG_FLAG_FILE);
+  const exists = existsSync(flagPath);
+
+  debugLog(`[Startup] Checking flag at: ${flagPath} - Found: ${exists}`);
+
+  if (!exists) {
+    const fallbackPort = env.ORIGINPORT || '5173';
+    const baseUrl = env.ORIGIN || `http://localhost:${fallbackPort}`;
+    const setupUrl = `${baseUrl}/svelteframe/setup`;
+
+    console.log('\n================================================================');
+    console.log(' svelteframe INITIAL SETUP REQUIRED');
+    console.log('================================================================');
+    console.log(' Action:      Please complete the setup wizard at the');
+    console.log('              following URL:');
+    console.log('');
+    console.log(` ${setupUrl}`);
+    console.log('');
+    console.log('================================================================\n');
+
+    // Auto-launch browser to setup if in development/standalone mode
+    openBrowser(setupUrl);
+    return true;
+  }
+
+  // If configured, ensure admin user is ready
+  await createAdminUser();
+  return true;
+}
+
 async function exclusiveInit() {
-  // 4. Initial cleanup of stale data
-  debugLog('SvelteFrame: Running initial cleanup of expired sessions and tokens...');
-  cleanupSessions().catch(console.error);
-  cleanupExpiredTokens().catch(console.error);
+  await initCronService();
 
-  // 5. Schedule periodic cleanup (every 1 hour)
-  setInterval(() => {
-    debugLog('SvelteFrame: Running periodic cleanup of expired sessions and tokens...');
-    cleanupSessions().catch(console.error);
-    cleanupExpiredTokens().catch(console.error);
-  }, 1000 * 60 * 60);
+  registerJob('cleanup-sessions', '0 * * * *', 'Cleanup Sessions', async () => {
+    await cleanupSessions();
+  }).catch(console.error);
 
-  // one-time initialization logic here
+  registerJob('cleanup-tokens', '0 * * * *', 'Cleanup Expired Tokens', async () => {
+    await cleanupExpiredTokens();
+  }).catch(console.error);
+
+  // Host sites can register their own scheduled jobs here via registerJob().
+
+
   return await _initializeSvelteFrame();
 }
 
 export async function initializeSvelteFrame() {
   if (!isInitialized) {
-    debugLog('SvelteFrame: Attempting Initialization...', { isInitialized });
     if (!initPromise) {
-      // First to arrive starts the init
       initPromise = (async () => {
         try {
           isInitialized = await exclusiveInit();
-        } finally {
-          //initPromise = null; // You can omit this if you don't want to allow re-init
+        } catch (e) {
+          console.error('SvelteFrame: Critical Error during initialization:', e);
         }
       })();
     }
@@ -143,5 +179,8 @@ export async function initializeSvelteFrame() {
   }
 }
 
-// Self-executing call
-initializeSvelteFrame();
+import { building } from '$app/environment';
+
+if (!building) {
+  initializeSvelteFrame();
+}

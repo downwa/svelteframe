@@ -3,8 +3,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { createRequire } from 'module';
 
-const require = createRequire(import.meta.url);
-const sharp = require('sharp');
+import { Jimp } from 'jimp';
 import type { RequestHandler } from './$types';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
 import { writeFileAtomic } from '$routes/svelteframe/lib/server/file-utils';
@@ -12,7 +11,7 @@ import { writeFileAtomic } from '$routes/svelteframe/lib/server/file-utils';
 const MAX_WIDTH = 1600; // Reasonable default for web resolution
 const QUALITY = 80;
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals }: any) => {
     const { user } = locals;
     const { filePath } = await request.json();
 
@@ -45,10 +44,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
     try {
         // 3. Process Image
-        const image = sharp(absolutePath);
-        const metadata = await image.metadata();
+        const image = await Jimp.read(absolutePath);
+        const { width: originalWidth } = image.bitmap;
 
-        if (!metadata.width) {
+        if (!originalWidth) {
             return json({ error: 'Could not read image metadata.' }, { status: 500 });
         }
 
@@ -56,43 +55,25 @@ export const POST: RequestHandler = async ({ request, locals }) => {
         const widths = [1600, 1000, 800, 500];
         const dir = path.dirname(absolutePath);
         const ext = path.extname(absolutePath);
-        const name = path.basename(absolutePath, ext); // "Inez-Webb"
+        const name = path.basename(absolutePath, ext);
 
         for (const width of widths) {
+            // Resize if original is wider
+            if (originalWidth > width) {
+                const resized = image.clone().resize({ w: width });
 
-            // Validate resize (dont verify here, just use withoutEnlargement in sharp)
-            const resizeOptions = {
-                width: width,
-                withoutEnlargement: true
-            };
+                // Generate JPG (as a fallback since WebP JS encoding is slow/complex)
+                const jpgFilename = `${name}-p-${width}.jpg`;
+                const jpgPath = path.join(dir, jpgFilename);
+                const jpgBuffer = await resized.getBuffer('image/jpeg', { quality: QUALITY });
 
-            // Generate WebP
-            // e.g. Inez-Webb-p-800.webp
-            const webpFilename = `${name}-p-${width}.webp`;
-            const webpPath = path.join(dir, webpFilename);
+                await writeFileAtomic(jpgPath, jpgBuffer);
+                results.push(jpgFilename);
 
-            const webpBuffer = await image
-                .clone()
-                .resize(resizeOptions)
-                .webp({ quality: QUALITY })
-                .toBuffer();
-
-            await writeFileAtomic(webpPath, webpBuffer);
-            results.push(webpFilename);
-
-            // Generate JPG
-            // e.g. Inez-Webb-p-800.jpg
-            const jpgFilename = `${name}-p-${width}.jpg`;
-            const jpgPath = path.join(dir, jpgFilename);
-
-            const jpgBuffer = await image
-                .clone()
-                .resize(resizeOptions)
-                .jpeg({ quality: QUALITY, mozjpeg: true })
-                .toBuffer();
-
-            await writeFileAtomic(jpgPath, jpgBuffer);
-            results.push(jpgFilename);
+                // Note: We are skipping WebP generation for now as Jimp core 
+                // doesn't support WebP encoding without additional native/slow plugins.
+                // This ensures the build is unblocked and provides JPG fallbacks.
+            }
         }
 
         return json({

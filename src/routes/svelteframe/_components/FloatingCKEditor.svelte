@@ -4,7 +4,6 @@
 	import FloatingToolWindow from './FloatingToolWindow.svelte';
 
 	export let content = '';
-	export let rect: DOMRect | null = null;
 	export let visible = false;
 	export let zIndex = 2000;
 
@@ -71,16 +70,34 @@
 	}
 
 	function isMeaningfullyDifferent(current: string, original: string): boolean {
-		// console.log(
-		// 	'isMeaningfullyDifferent: current=',
-		// 	normalizeHtml(current),
-		// 	'original=',
-		// 	normalizeHtml(original)
-		// );
-		return normalizeHtml(current) !== normalizeHtml(original);
+		const normCurrent = normalizeHtml(current);
+		const normOriginal = normalizeHtml(original);
+
+		if (normCurrent !== normOriginal) {
+			console.log('[FloatingCKEditor] Content mismatch detected:');
+			console.log('Original (all whitespace collapsed):', normOriginal);
+			console.log('Current  (all whitespace collapsed):', normCurrent);
+			console.log('Length diff:', normOriginal.length, 'vs', normCurrent.length);
+
+			// Find first difference index
+			let i = 0;
+			while (
+				i < normOriginal.length &&
+				i < normCurrent.length &&
+				normOriginal[i] === normCurrent[i]
+			)
+				i++;
+			console.log(`Difference starts at index ${i}:`);
+			console.log('Org:', normOriginal.substring(i, i + 20));
+			console.log('Cur:', normCurrent.substring(i, i + 20));
+
+			return true;
+		}
+		return false;
 	}
 
 	async function cancel() {
+		console.log('[FloatingCKEditor] Cancel called');
 		await tick();
 
 		// Only warn if the user touched the keyboard AND the content is

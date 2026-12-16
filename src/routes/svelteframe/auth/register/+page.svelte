@@ -6,9 +6,10 @@
 		bufferToBase64URLString
 	} from '@simplewebauthn/browser';
 	import { page } from '$app/stores';
-	import { onMount } from 'svelte';
-	import { debugLog } from '$routes/svelteframe/lib/server/debug';
-	import { PUBLIC_TURNSTILE_SITE_KEY } from '$env/static/public';
+	import { browser } from '$app/environment';
+	import { onMount, onDestroy } from 'svelte';
+	import { debugLog } from '$routes/svelteframe/lib/debug';
+	import { env } from '$env/dynamic/public';
 	import {
 		deriveKey,
 		encryptData,
@@ -20,20 +21,23 @@
 	} from '$routes/svelteframe/lib/client/crypto';
 	import RecoveryPasswordModal from '../../_components/RecoveryPasswordModal.svelte';
 
-	let username = '';
-	let displayName = '';
-	let errorMsg = '';
-	let successMsg = '';
-	let isLoading = false;
-	let isVerifiedFlow = false;
-	let emailSent = false;
-	let formElement: HTMLFormElement;
+	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 
-	let showRecoveryModal = false;
-	let pendingMek: CryptoKey | null = null;
-	let resolveRecovery: ((val: any) => void) | null = null;
-	let rejectRecovery: ((reason?: any) => void) | null = null;
+	let username = $state('');
+	let displayEmail = $state('');
+	let displayName = $state('');
+	let errorMsg = $state('');
+	let successMsg = $state('');
+	let isLoading = $state(false);
+	let isVerifiedFlow = $state(false);
+	let emailSent = $state(false);
+	let formElement = $state<HTMLFormElement>();
+	let widgetId = $state<string | null>(null);
 
+	let showRecoveryModal = $state(false);
+	let pendingMek = $state<CryptoKey | null>(null);
+	let resolveRecovery = $state<((val: any) => void) | null>(null);
+	let rejectRecovery = $state<((reason?: any) => void) | null>(null);
 	function waitForRecoveryPassword(mek: CryptoKey): Promise<any> {
 		pendingMek = mek;
 		showRecoveryModal = true;
@@ -56,9 +60,7 @@
 		// If we were waiting for a password and the user closed the modal, cancel registration
 		if (rejectRecovery) {
 			rejectRecovery(
-				new Error(
-					'Registration cancelled: Recovery password is required if your device does not support advanced encryption.'
-				)
+				new Error('Registration cancelled: You must complete the recovery setup to continue.')
 			);
 			resolveRecovery = null;
 			rejectRecovery = null;
@@ -66,15 +68,126 @@
 		showRecoveryModal = false;
 	}
 
-	onMount(() => {
+	/**
+	 * Matches the server-side obfuscation logic in auth.ts
+	 */
+	async function obfuscateEmail(email: string): Promise<string> {
+		const normalized = email.toLowerCase().trim();
+		const parts = normalized.split('@');
+		if (parts.length !== 2) return normalized;
+
+		const [userPart, domainPart] = parts;
+		const prefix = userPart.charAt(0) + userPart.charAt(userPart.length - 1) + domainPart.charAt(0);
+
+		// Hash using Web Crypto API
+		const msgUint8 = new TextEncoder().encode(normalized);
+		const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
+		const hashArray = Array.from(new Uint8Array(hashBuffer));
+		const hashHex = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+
+		return `${prefix}-${hashHex.substring(0, 16)}`;
+	}
+
+	onMount(async () => {
 		const params = $page.url.searchParams;
+
+		// --- NEW: Check for email in URL fragment (PII safe flow) ---
+		const hashParams = new URLSearchParams(window.location.hash.substring(1));
+		const fragmentEmail = hashParams.get('username');
+		const fragmentDisplayName = hashParams.get('displayName');
+
 		if (params.get('verified') === 'true') {
 			isVerifiedFlow = true;
 			username = params.get('username') || '';
-			displayName = username.split('@')[0] || 'New User'; // Pre-fill display name from the email
+
+			if (fragmentEmail) {
+				// Safety Check: Verify the fragment email matches the server-provided hash
+				const computedHash = await obfuscateEmail(fragmentEmail);
+				if (computedHash === username) {
+					displayEmail = fragmentEmail;
+					// Use fragment name if available, otherwise fallback to email prefix
+					displayName = fragmentDisplayName || fragmentEmail.split('@')[0] || 'New User';
+					debugLog(`[Register] PII Verification Successful: ${fragmentEmail}`);
+				} else {
+					console.warn(
+						`[Register] PII Mismatch! Fragment: ${fragmentEmail}, Server Hash: ${username}. Falling back to hash.`
+					);
+					displayEmail = username;
+					displayName = 'New User';
+					errorMsg =
+						'Tampering detected: The provided email does not match the verification record.';
+				}
+			} else {
+				// Fallback if no fragment (e.g. manual navigation)
+				displayEmail = username;
+				displayName = 'New User';
+			}
+
 			successMsg = 'Email verified! Now, create your passkey to finish setting up your account.';
 		}
+
+		// --- NEW: Manually trigger Turnstile render for SPA navigation ---
+		renderTurnstile();
 	});
+
+	let turnstileLoading = $state(false);
+
+	onDestroy(() => {
+		if (widgetId && (window as any).turnstile) {
+			try {
+				(window as any).turnstile.remove(widgetId);
+				debugLog('Turnstile widget removed');
+			} catch (e) {
+				console.error('Failed to remove Turnstile widget:', e);
+			}
+		}
+	});
+
+	function renderTurnstile(): Promise<boolean> {
+		if (typeof window === 'undefined' || isVerifiedFlow) return Promise.resolve(true);
+
+		return new Promise((resolve) => {
+			const tryRender = () => {
+				const container = document.querySelector('.cf-turnstile');
+				const turnstile = (window as any).turnstile;
+
+				if (container && turnstile) {
+					try {
+						// Check if already rendered to avoid duplicates
+						if (container.innerHTML.trim() === '') {
+							widgetId = turnstile.render(container, {
+								sitekey: env.PUBLIC_TURNSTILE_SITE_KEY,
+								theme: 'dark'
+							});
+							debugLog('Turnstile manually rendered: ' + widgetId);
+						}
+						resolve(true);
+					} catch (e) {
+						console.warn('Turnstile render attempt failed:', e);
+						resolve(false);
+					}
+					return;
+				}
+
+				// Turnstile not ready yet — listen for the shared layout's event
+				const onReady = () => {
+					window.removeEventListener('turnstile:ready', onReady);
+					window.removeEventListener('turnstile:failed', onFailed);
+					tryRender();
+				};
+				const onFailed = () => {
+					window.removeEventListener('turnstile:ready', onReady);
+					window.removeEventListener('turnstile:failed', onFailed);
+					console.error('Turnstile failed to load.');
+					resolve(false);
+				};
+				window.addEventListener('turnstile:ready', onReady);
+				window.addEventListener('turnstile:failed', onFailed);
+			};
+
+			tryRender();
+		});
+	}
 
 	async function handleRegister() {
 		errorMsg = '';
@@ -87,18 +200,45 @@
 				isLoading = false;
 				return;
 			}
-
-			// Check Turnstile Token
-			// The widget injects an input with this name
-			const turnstileInput = formElement.querySelector(
-				'[name="cf-turnstile-response"]'
-			) as HTMLInputElement;
-			const turnstileToken = turnstileInput?.value;
-
-			if (!turnstileToken) {
-				errorMsg = 'Please complete the human verification check.';
+			if (!formElement) {
+				errorMsg = 'Form loading error. Please refresh.';
 				isLoading = false;
 				return;
+			}
+
+			// Check Turnstile Token
+			let turnstileInput = formElement.querySelector(
+				'[name="cf-turnstile-response"]'
+			) as HTMLInputElement;
+			let turnstileToken = turnstileInput?.value;
+
+			if (!turnstileToken) {
+				debugLog('Turnstile token missing, attempting re-render/wait...');
+				turnstileLoading = true;
+				errorMsg = 'Waiting for verification widget...';
+
+				// Attempt to render if it hasn't successfully yet
+				await renderTurnstile();
+
+				// Wait up to 2.5 more seconds for a token to appear
+				for (let i = 0; i < 25; i++) {
+					await new Promise((r) => setTimeout(r, 100));
+					turnstileInput = formElement.querySelector(
+						'[name="cf-turnstile-response"]'
+					) as HTMLInputElement;
+					turnstileToken = turnstileInput?.value;
+					if (turnstileToken) break;
+				}
+
+				turnstileLoading = false;
+
+				if (!turnstileToken) {
+					errorMsg =
+						'Please complete the human verification check. If the widget is missing, try refreshing the page.';
+					isLoading = false;
+					return;
+				}
+				errorMsg = ''; // Clear the "Waiting..." message
 			}
 
 			try {
@@ -112,6 +252,9 @@
 
 				emailSent = true;
 				successMsg = `Verification email sent to ${username}. Please check your inbox.`;
+				if (browser) {
+					sessionStorage.setItem('pendingEmail', username);
+				}
 			} catch (err: any) {
 				errorMsg = err.message;
 				console.error(err);
@@ -168,15 +311,15 @@
 			const combined = base64ToBuffer(encryptedDataString);
 			const iv = combined.slice(0, 12);
 			const ciphertext = combined.slice(12);
-			const encryptedDataBlob = bufferToBase64URLString(ciphertext);
-			const encryptedDataIV = bufferToBase64URLString(iv);
+			const encryptedDataBlob = bufferToBase64URLString(ciphertext.buffer as ArrayBuffer);
+			const encryptedDataIV = bufferToBase64URLString(iv.buffer as ArrayBuffer);
 
 			debugLog('Encrypted user data with MEK');
 
 			// Step 3: Wrap the MEK based on PRF support
 			const prfResults = (attestation.clientExtensionResults as any).prf;
 			let wrappedMEK: string;
-			let wrapperType: 'PRF' | 'RECOVERY_PASSWORD';
+			let wrapperType: 'PRF' | 'RECOVERY_PASSWORD' | 'PASSTHROUGH';
 			let salt: string | undefined;
 			let credentialId: string | undefined;
 
@@ -201,14 +344,14 @@
 				// Use modal to get password and wrapped key
 				const result = await waitForRecoveryPassword(mek);
 
-				wrappedMEK = result.wrappedKey;
-				salt = result.salt;
-				wrapperType = 'RECOVERY_PASSWORD';
-
 				// Store MEK in sessionStorage for immediate use after registration
 				sessionStorage.setItem('MEK', await exportKeyAsBase64(mek));
 
-				debugLog('MEK wrapped with recovery password');
+				wrappedMEK = result.wrappedKey;
+				salt = result.salt || undefined;
+				wrapperType = result.type as 'RECOVERY_PASSWORD' | 'PASSTHROUGH';
+
+				debugLog(`MEK wrapped with ${wrapperType}`);
 			}
 
 			debugLog('Step 3.5: MEK wrapped. Now sending to server for verification...');
@@ -244,7 +387,10 @@
 				throw new Error(errorData.error || 'Could not verify registration.');
 			}
 			document.location.href =
-				'/svelteframe/auth/login?username=' + encodeURIComponent(username) + '&verified=true';
+				'/svelteframe/auth/login?username=' +
+				encodeURIComponent(username) +
+				'&verified=true' +
+				window.location.hash;
 		} catch (err: any) {
 			isLoading = false;
 			if (err.name === 'InvalidStateError') {
@@ -252,8 +398,7 @@
 			} else {
 				errorMsg = `Could not create passkey: ${err.message}`;
 			}
-			// DEBUG: Detailed alert for error
-			alert(`An error occurred: ${errorMsg}`);
+			// debug error already logged
 			console.error(err);
 		} finally {
 			// This will only run if an error occurs, re-enabling the button.
@@ -263,7 +408,7 @@
 </script>
 
 <svelte:head>
-	<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async></script>
+	<title>Register | {appName}</title>
 </svelte:head>
 
 <div class="auth-container">
@@ -271,7 +416,7 @@
 		{#if isVerifiedFlow}
 			Create Your Passkey
 		{:else}
-			Register for SvelteFrame
+			Register for {appName}
 		{/if}
 	</h1>
 	{#if successMsg}
@@ -279,13 +424,22 @@
 	{/if}
 
 	{#if !emailSent}
-		<form on:submit|preventDefault={handleRegister} bind:this={formElement}>
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				handleRegister();
+			}}
+			bind:this={formElement}
+		>
 			<label>
 				Username (Email)
 				<input
 					type="text"
-					bind:value={username}
-					placeholder="Enter username"
+					value={isVerifiedFlow ? displayEmail : username}
+					oninput={(e) => {
+						if (!isVerifiedFlow) username = e.currentTarget.value;
+					}}
+					placeholder="Enter your email"
 					disabled={isLoading}
 					readonly={isVerifiedFlow}
 				/>
@@ -308,7 +462,7 @@
 				<div class="turnstile-container">
 					<div
 						class="cf-turnstile"
-						data-sitekey={PUBLIC_TURNSTILE_SITE_KEY}
+						data-sitekey={env.PUBLIC_TURNSTILE_SITE_KEY}
 						data-theme="dark"
 					></div>
 				</div>
@@ -339,6 +493,8 @@
 	bind:show={showRecoveryModal}
 	mode="create"
 	mek={pendingMek}
+	{username}
+	allowOptOut={true}
 	on:success={handleRecoverySuccess}
 	on:close={handleRecoveryClose}
 />

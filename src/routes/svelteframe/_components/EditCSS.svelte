@@ -123,36 +123,38 @@
 					/>
 				</div>
 				<table class="css-decls-table">
-					{#each rule.declarations as decl}
-						<tr>
-							<td
-								><input
-									class="css-prop-input"
-									type="text"
-									bind:value={decl.property}
-									on:input={updateStyleFromRules}
-								/></td
-							>
-							<td>
-								<div class="css-value-wrapper">
-									{#if isColor(decl.value)}
-										<input
-											type="color"
-											class="css-color-picker"
-											value={ensureFullHex(decl.value)}
-											on:input={(e) => handleCSSValueChange(decl, e.currentTarget.value)}
-										/>
-									{/if}
-									<input
-										class="css-val-input"
+					<tbody>
+						{#each rule.declarations as decl}
+							<tr>
+								<td
+									><input
+										class="css-prop-input"
 										type="text"
-										bind:value={decl.value}
+										bind:value={decl.property}
 										on:input={updateStyleFromRules}
-									/>
-								</div>
-							</td>
-						</tr>
-					{/each}
+									/></td
+								>
+								<td>
+									<div class="css-value-wrapper">
+										{#if isColor(decl.value)}
+											<input
+												type="color"
+												class="css-color-picker"
+												value={ensureFullHex(decl.value)}
+												on:input={(e) => handleCSSValueChange(decl, e.currentTarget.value)}
+											/>
+										{/if}
+										<input
+											class="css-val-input"
+											type="text"
+											bind:value={decl.value}
+											on:input={updateStyleFromRules}
+										/>
+									</div>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
 				</table>
 			</div>
 		{/each}

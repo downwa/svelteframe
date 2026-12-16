@@ -3,11 +3,23 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import type { RequestHandler } from './$types';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
-import { debugWarn } from '$routes/svelteframe/lib/server/debug';
+import { debugWarn } from '$routes/svelteframe/lib/debug';
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals }: any) => {
     const { user } = locals;
-    const formData = await request.formData();
+
+    const contentType = request.headers.get('content-type');
+    if (!contentType || !contentType.includes('multipart/form-data')) {
+        return json({ error: 'Invalid Content-Type. Expected multipart/form-data.' }, { status: 400 });
+    }
+
+    let formData;
+    try {
+        formData = await request.formData();
+    } catch (e: any) {
+        return json({ error: 'Failed to parse form data: ' + e.message }, { status: 400 });
+    }
+
     const file = formData.get('file') as File;
     const targetDir = formData.get('targetDir') as string;
 

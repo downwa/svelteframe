@@ -1,6 +1,8 @@
 <!-- FILE: src/routes/svelteframe/+layout.svelte -->
 <script lang="ts">
 	import { page } from '$app/stores';
+	import { onMount } from 'svelte';
+	import { browser } from '$app/environment';
 
 	import './theme.css';
 
@@ -35,7 +37,6 @@
 		overflow: hidden; /* This should be hidden for IDE, auto for others */
 	}
 
-	/* --- FIX: New rule to handle the non-IDE theme routes --- */
 	/* This ensures the body can scroll on pages like useradmin */
 	:global(
 		html:has(.svelteframe-root:not(.ide-theme)),
@@ -43,6 +44,7 @@
 	) {
 		height: auto;
 		overflow: auto;
+		background: var(--sp-bg-main, #0f172a);
 	}
 
 	/*
@@ -61,11 +63,12 @@
 		overflow: hidden;
 	}
 
-	/* --- FIX: New rule to handle the root container on non-IDE pages --- */
 	/* This allows the main container to grow with its content. */
 	.svelteframe-root:not(.ide-theme) {
 		min-height: 100vh;
 		height: auto;
+		background: var(--sp-bg-main);
+		color: var(--sp-text-main);
 	}
 
 	/*
