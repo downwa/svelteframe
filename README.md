@@ -111,6 +111,10 @@ every key with notes. The essentials:
 
 ## License
 
-License terms for SvelteFrame itself are to be added by the project
-owner. Third-party components retain their own licenses (see
+SvelteFrame is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version. See the `LICENSE` file for the full text.
+
+Third-party components retain their own licenses (see
 `THIRD-PARTY-NOTICES.md` and `package.json`).

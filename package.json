@@ -69,5 +69,6 @@
     "@sveltejs/acorn-typescript": "1.0.9",
     "acorn": "8.16.0",
     "esrap": "2.2.3"
-  }
+  },
+  "license": "GPL-3.0-or-later"
 }
