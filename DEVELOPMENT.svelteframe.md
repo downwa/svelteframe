@@ -206,3 +206,7 @@ not preprocessor output.
   Turnstile pair (both or neither) and requires an email provider or an
   explicit console-mode choice; `ORIGIN`/`RPID` derive from the request
   origin when left blank.
+- Setup POSTs survive dev-server restarts (integration writes and the
+  `.env` write both trigger restarts): the wizard waits for the server
+  to come back and retries, and wizard authentication survives a page
+  reload after the confirmation file is consumed.

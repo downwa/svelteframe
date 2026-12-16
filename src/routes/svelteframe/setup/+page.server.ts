@@ -44,7 +44,14 @@ export const load: PageServerLoad = (async ({ cookies }) => {
     }
   }
 
-  const isAuthenticated = session === currentKeyHash || (currentKeyHash === '' && !!session && isConfigured);
+  // The auth action deletes the confirmation file after a successful
+  // upload, so "session cookie present + file gone" also means the
+  // operator already authenticated. Without this, a dev-server restart
+  // (triggered by integration file writes) reloading the wizard between
+  // auth and save would strand the operator at the upload step with no
+  // file left to upload.
+  const isAuthenticated =
+    session === currentKeyHash || (!fileExists && !!session);
 
   return {
     key: JSON.stringify({ key }),
