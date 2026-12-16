@@ -402,11 +402,17 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
       }
     }
 
-    // 1. Copy routes/svelteframe
-    await copyDir('src/routes/svelteframe', path.join(absoluteTarget, 'src/routes/svelteframe'));
+    const isSelfTarget = absoluteTarget === process.cwd();
 
-    // 2. Copy shared libs
-    await copyDir('src/lib/portal-actions', path.join(absoluteTarget, 'src/lib/portal-actions'));
+    if (!isSelfTarget) {
+      // 1. Copy routes/svelteframe
+      await copyDir('src/routes/svelteframe', path.join(absoluteTarget, 'src/routes/svelteframe'));
+
+      // 2. Copy shared libs
+      await copyDir('src/lib/portal-actions', path.join(absoluteTarget, 'src/lib/portal-actions'));
+    } else {
+      console.log('[Setup API] Target is this project; skipping self-copy of routes/libs.');
+    }
 
     // 2.2 Ensure src/lib/authExceptions.ts exists (copying default template if missing)
     const targetAuthExceptions = path.join(absoluteTarget, 'src/lib/authExceptions.ts');
@@ -422,26 +428,34 @@ export const POST: RequestHandler = async ({ request, cookies, url }) => {
 
     // 2.5 Copy framework static assets to project static folder
     const frameworkStatic = 'src/routes/svelteframe/static';
-    if (fs.existsSync(frameworkStatic)) {
+    if (!isSelfTarget && fs.existsSync(frameworkStatic)) {
       await copyDir(frameworkStatic, path.join(absoluteTarget, 'static/svelteframe'));
     }
 
-    // 3. Apply approved merges
+    // 3. Apply approved merges (skip writes that would not change
+    // content: rewriting identical files still bumps mtimes and can
+    // trigger a dev-server reload mid-flow)
     for (const fileResult of approvedFiles) {
+      const destPath = path.join(absoluteTarget, fileResult.file);
       if (fileResult.diff && fileResult.status === 'merged') {
-        fs.writeFileSync(path.join(absoluteTarget, fileResult.file), fileResult.diff);
+        const current = fs.existsSync(destPath) ? fs.readFileSync(destPath, 'utf8') : null;
+        if (current !== fileResult.diff) fs.writeFileSync(destPath, fileResult.diff);
       } else if (fileResult.status === 'new') {
         const srcPath = path.resolve(fileResult.file);
-        fs.copyFileSync(srcPath, path.join(absoluteTarget, fileResult.file));
+        const current = fs.existsSync(destPath) ? fs.readFileSync(destPath) : null;
+        const next = fs.readFileSync(srcPath);
+        if (!current || !current.equals(next)) fs.writeFileSync(destPath, next);
       }
     }
 
     // 4. Copy SvelteFrame Documentation
-    const docs = ['README.svelteframe.md', 'DEVELOPMENT.svelteframe.md'];
-    for (const doc of docs) {
-      const srcDoc = path.join('src/routes/svelteframe', doc);
-      if (fs.existsSync(srcDoc)) {
-        fs.copyFileSync(srcDoc, path.join(absoluteTarget, doc));
+    if (!isSelfTarget) {
+      const docs = ['README.svelteframe.md', 'DEVELOPMENT.svelteframe.md'];
+      for (const doc of docs) {
+        const srcDoc = path.join('src/routes/svelteframe', doc);
+        if (fs.existsSync(srcDoc)) {
+          fs.copyFileSync(srcDoc, path.join(absoluteTarget, doc));
+        }
       }
     }
 

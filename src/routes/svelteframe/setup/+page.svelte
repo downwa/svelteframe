@@ -282,10 +282,9 @@
 
 		try {
 			console.log('[Setup UI] Sending POST to /svelteframe/setup/confirm...');
-			const res = await postSetupForm(formData);
+			const { res, result } = await postSetupForm(formData);
 			console.log('[Setup UI] Server response status:', res.status);
-			const result = await res.json();
-			console.log('[Setup UI] Server response body:', result);
+						console.log('[Setup UI] Server response body:', result);
 
 			if (res.ok) {
 				isLocalAuth = true;
@@ -326,14 +325,22 @@
 		return false;
 	}
 
-	// POST to the setup endpoint, surviving dev-server restarts: if the
-	// connection drops or hangs (restart triggered by integration writes
-	// or the .env write), wait for the server to come back and retry.
-	// Setup actions are safe to retry (auth re-uploads the same file;
-	// save rewrites the same config and re-issues the passkey ticket).
-	async function postSetupForm(formData: FormData): Promise<Response> {
+	// POST to the setup endpoint, surviving dev-server restarts.
+	// Integration writes and the .env write both restart Vite; a POST
+	// caught in that window can fail four ways: the connection drops,
+	// the request hangs, the half-restarted server returns an HTML
+	// error page (JSON parse fails), or it returns a transient 5xx
+	// while modules reload. All four are retried after waiting for the
+	// server to respond again. Definitive answers (2xx, and 4xx JSON
+	// errors like validation failures) return immediately. Setup
+	// actions are safe to retry: auth re-uploads the same file, apply
+	// re-copies the same files, save rewrites the same config and
+	// re-issues the passkey ticket.
+	async function postSetupForm(
+		formData: FormData
+	): Promise<{ res: Response; result: any }> {
 		let lastError: any = null;
-		for (let attempt = 1; attempt <= 6; attempt++) {
+		for (let attempt = 1; attempt <= 8; attempt++) {
 			try {
 				const ctrl = new AbortController();
 				const timer = setTimeout(() => ctrl.abort(), 15000);
@@ -343,14 +350,32 @@
 					signal: ctrl.signal
 				});
 				clearTimeout(timer);
-				return res;
+				const text = await res.text();
+				let result: any = null;
+				try {
+					result = JSON.parse(text);
+				} catch (_) {
+					result = null;
+				}
+				if (result !== null && res.status < 500) {
+					return { res, result };
+				}
+				if (result !== null && attempt === 8) {
+					return { res, result };
+				}
+				lastError = new Error(
+					result === null
+						? `Non-JSON response (HTTP ${res.status})`
+						: `Transient HTTP ${res.status}`
+				);
+				console.warn(`[Setup UI] POST attempt ${attempt} transient:`, lastError.message);
 			} catch (e) {
 				lastError = e;
 				console.warn(`[Setup UI] POST attempt ${attempt} failed (server restarting?)`, e);
-				status = 'Server is restarting — waiting for it to come back...';
-				const ready = await waitForServer('/svelteframe/setup');
-				if (!ready) break;
 			}
+			status = 'Server is restarting — waiting for it to come back...';
+			const ready = await waitForServer('/svelteframe/setup');
+			if (!ready) break;
 		}
 		throw lastError || new Error('Server unreachable');
 	}
@@ -390,9 +415,8 @@
 			formData.append(key, value);
 		}
 		try {
-			const res = await postSetupForm(formData);
-			const result = await res.json();
-			status = result.message || (res.ok ? 'Test email sent.' : 'Test email failed.');
+			const { res, result } = await postSetupForm(formData);
+						status = result.message || (res.ok ? 'Test email sent.' : 'Test email failed.');
 		} catch (e) {
 			status = 'Error connecting to server while sending the test email.';
 		} finally {
@@ -415,9 +439,8 @@
 		}
 
 		try {
-			const res = await postSetupForm(formData);
-			const result = await res.json();
-			if (res.ok) {
+			const { res, result } = await postSetupForm(formData);
+						if (res.ok) {
 				showStatus('Configuration saved! Taking you to create your admin passkey...', 0);
 				adminPasskeyUrl = result.passkeyUrl || '';
 				const targetUrl = result.passkeyUrl || result.verifyUrl || '/svelteframe/portal';
@@ -461,9 +484,8 @@
 		formData.append('targetPath', targetPath);
 
 		try {
-			const res = await postSetupForm(formData);
-			const result = await res.json();
-			if (res.ok) {
+			const { res, result } = await postSetupForm(formData);
+						if (res.ok) {
 				mergeResults = result.results;
 				otherRoutes = result.otherRoutes || [];
 				showPreview = true;
@@ -496,13 +518,16 @@
 		formData.append('cleanInstall', cleanInstall.toString());
 
 		try {
-			const res = await postSetupForm(formData);
-			const result = await res.json();
-			if (res.ok) {
+			const { res, result } = await postSetupForm(formData);
+						if (res.ok) {
 				status = 'Integration applied. Waiting for server...';
-				// Integration writes trigger a dev-server restart; wait for
-				// it to finish before saving, or the save POST lands in the
-				// restart window and fails with a connection error.
+				// Integration writes trigger a dev-server restart, but the
+				// restart starts a beat after the writes. Settle first
+				// (the same trick handleSave uses after save), then wait
+				// for the server to respond again; polling immediately
+				// would succeed against the not-yet-restarted server and
+				// the save POST would land mid-restart.
+				await new Promise((r) => setTimeout(r, 2500));
 				await waitForServer('/svelteframe/setup');
 				await handleSave(); // Ensure configuration is saved and flag file created
 			} else {

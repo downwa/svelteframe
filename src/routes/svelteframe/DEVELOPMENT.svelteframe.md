@@ -208,5 +208,9 @@ not preprocessor output.
   origin when left blank.
 - Setup POSTs survive dev-server restarts (integration writes and the
   `.env` write both trigger restarts): the wizard waits for the server
-  to come back and retries, and wizard authentication survives a page
-  reload after the confirmation file is consumed.
+  to come back and retries connection drops, hangs, non-JSON error
+  pages, and transient 5xx responses; Apply settles before saving so
+  the restart begins before polling; wizard authentication survives a
+  page reload after the confirmation file is consumed. Integrating
+  into the running project itself skips the self-copy of routes and
+  static assets, so Vite does not full-reload the wizard mid-flow.
