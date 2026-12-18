@@ -6,7 +6,9 @@ import { shouldLiveRender } from '$routes/svelteframe/lib/live-manifest';
 
 export function reroute({ url }: { url: URL }): string | undefined {
 	if (shouldLiveRender(url.pathname)) {
-		return url.pathname === '/' ? '/svelteframe/live' : '/svelteframe/live' + url.pathname;
+		const target = url.pathname === '/' ? '/svelteframe/live' : '/svelteframe/live' + url.pathname;
+		console.debug(`[live-edit] reroute ${url.pathname} -> ${target}`);
+		return target;
 	}
 	return undefined;
 }

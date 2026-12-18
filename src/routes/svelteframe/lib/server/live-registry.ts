@@ -117,6 +117,12 @@ export async function recordModifiedFile(
 	});
 	scheduleGitSync(normalized, modifiedBy);
 	console.log(`[live-edit] Recorded modified ${kind}: ${normalized}${entry.route ? ` (route ${entry.route})` : ''}`);
+	if (!isLiveEditEnabled()) {
+		console.warn(
+			'[live-edit] SVELTEFRAME_LIVE_EDIT is not set to 1, so edited pages will NOT be served live. ' +
+				'Set SVELTEFRAME_LIVE_EDIT=1 in .env and restart the server.'
+		);
+	}
 	return entry;
 }
 

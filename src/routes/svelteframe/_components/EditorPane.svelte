@@ -73,18 +73,38 @@
 	let showLiveGitSetup = false;
 	let liveGitChecked = false;
 
-	// On first save, if live-edit git push is enabled but the checkout
-	// has no working upstream/credentials, offer the setup walkthrough.
+	// On first save: warn if live editing is recorded but disabled,
+	// and offer git setup if push is enabled without credentials.
 	async function maybeOfferLiveGitSetup() {
 		if (liveGitChecked) return;
 		liveGitChecked = true;
 		try {
+			const regRes = await fetch('/svelteframe/api/live-registry');
+			if (regRes.ok) {
+				const registry = await regRes.json();
+				if (!registry.enabled && Object.keys(registry.entries || {}).length) {
+					showToast(
+						'Edit saved and recorded, but live editing is off: set SVELTEFRAME_LIVE_EDIT=1 in .env and restart the server to serve edited pages live.',
+						12000
+					);
+					console.warn('[live-edit] Registry has entries but SVELTEFRAME_LIVE_EDIT is not enabled', registry);
+				}
+			}
 			const res = await fetch('/svelteframe/api/live-git');
 			if (!res.ok) return;
 			const status = await res.json();
 			if (status.enabled && status.needsSetup) showLiveGitSetup = true;
-		} catch { /* git push not configured; stay quiet */ }
+		} catch { /* live editing not configured; stay quiet */ }
 	}
+
+	// Route of the page being edited, for the open-page toolbar icon.
+	$: editedPageRoute = (() => {
+		const p = selectedFile?.path || '';
+		const match = p.match(/^src\/routes\/(.*)\/\+page\.svelte$/);
+		if (match) return '/' + match[1].split('/').filter((s) => !/^\(.*\)$/.test(s)).join('/');
+		if (p === 'src/routes/+page.svelte') return '/';
+		return null;
+	})();
 
 	function showToast(message: string, ms = 8000) {
 		toastMessage = message;
@@ -835,6 +855,30 @@
 				>
 			</button>
 
+			{#if editedPageRoute}
+				<a
+					class="tool-btn"
+					href={editedPageRoute}
+					target="_blank"
+					rel="external noopener"
+					data-sveltekit-reload
+					title="Open {editedPageRoute} in a new tab"
+					aria-label="Open the page being edited in a new tab"
+				>
+					<svg
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline
+							points="15 3 21 3 21 9"
+						></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg
+					>
+				</a>
+			{/if}
+
 			<button
 				class="tool-btn"
 				class:active={showFloatingStyles}
@@ -1174,6 +1218,13 @@
 		display: flex;
 		gap: 5px;
 		align-items: center;
+	}
+	a.tool-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		text-decoration: none;
+		box-sizing: border-box;
 	}
 	.tool-btn {
 		background: transparent;

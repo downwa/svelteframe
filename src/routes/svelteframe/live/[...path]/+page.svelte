@@ -8,6 +8,7 @@
 	let loadError = '';
 
 	onMount(async () => {
+		console.info('[live-edit] Rendering live page from source:', data.live);
 		try {
 			const paths = [...data.live.layouts, data.live.sourcePath];
 			components = await Promise.all(paths.map((p: string) => loadCompiledComponent(p)));
