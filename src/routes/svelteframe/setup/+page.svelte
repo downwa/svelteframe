@@ -164,7 +164,7 @@
 						{ label: 'Dev (Legacy)', value: 'dev' },
 						{ label: 'Prod (Legacy)', value: 'prod' }
 					],
-					hint: 'Set to production for live sites.'
+					hint: 'Set to production for live sites. (Builds always use production, regardless of this setting.)'
 				}
 			]
 		},

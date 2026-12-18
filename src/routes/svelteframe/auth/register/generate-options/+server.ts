@@ -73,7 +73,7 @@ export async function POST({ request, cookies }) {
 
   const options = await generateRegistrationOptions({
     rpName: env.RP_NAME || publicEnv.PUBLIC_APP_NAME || 'SvelteFrame',
-    rpID: env.RPID,
+    rpID: env.RPID || process.env.RPID,
     userID: Buffer.from(user.id, 'utf-8'),
     userName: finalDisplayName,
     userDisplayName: finalDisplayName,

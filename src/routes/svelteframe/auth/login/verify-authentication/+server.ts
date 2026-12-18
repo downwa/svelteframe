@@ -54,8 +54,8 @@ export async function POST({ request, cookies }) {
     const verificationInputs = {
       response: assertionResponse,
       expectedChallenge: base64URLChallenge,
-      expectedOrigin: env.ORIGIN,
-      expectedRPID: env.RPID,
+      expectedOrigin: env.ORIGIN || process.env.ORIGIN,
+      expectedRPID: env.RPID || process.env.RPID,
       credential: {
         id: authenticator.credentialID,
         publicKey: authenticator.credentialPublicKey,

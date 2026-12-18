@@ -76,7 +76,10 @@ docker run -p 3000:3000 --env-file .env -v svelteframe-data:/app/data sveltefram
 Production builds are compiled sites: the visual editor needs source
 files, so editing happens against a dev (`bun run dev`) instance, and
 the compiled build is what you deploy. Set `ORIGIN` to your public URL
-and keep `data/` on persistent storage.
+and keep `data/` on persistent storage. The build always runs with
+`NODE_ENV=production`, even if your `.env` says `development` for local
+editing — a development-mode server bundle paired with the production
+client bundle breaks hydration.
 
 ## Integrating into an existing SvelteKit project
 

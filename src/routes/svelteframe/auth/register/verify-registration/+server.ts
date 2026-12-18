@@ -57,8 +57,8 @@ export async function POST({ request, cookies }) {
     const verification = await verifyRegistrationResponse({
       response: attestationResponse,
       expectedChallenge: base64URLChallenge,
-      expectedOrigin: env.ORIGIN,
-      expectedRPID: env.RPID,
+      expectedOrigin: env.ORIGIN || process.env.ORIGIN,
+      expectedRPID: env.RPID || process.env.RPID,
       requireUserVerification: true,
       // extensions: ['prf'], // Not a valid property for verifyRegistrationResponse
     });

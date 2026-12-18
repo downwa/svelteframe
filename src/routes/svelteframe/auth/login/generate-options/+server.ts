@@ -47,7 +47,7 @@ export async function POST({ request, cookies }) {
 
   // Use @simplewebauthn/server's generateAuthenticationOptions
   const options = await generateAuthenticationOptions({
-    rpID: env.RPID,
+    rpID: env.RPID || process.env.RPID,
     allowCredentials: user.credentials.map((cred) => ({
       id: isoBase64URL.fromBuffer(cred.credentialID),
       type: 'public-key',
