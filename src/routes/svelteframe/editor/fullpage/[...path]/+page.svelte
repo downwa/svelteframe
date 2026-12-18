@@ -78,6 +78,12 @@
 			});
 			if (!res.ok) throw new Error('Failed to parse page');
 			const result = await res.json();
+			if (result.reverted) {
+				window.parent.postMessage(
+					{ type: 'svelteframe_REVERTED', ...result.reverted },
+					'*'
+				);
+			}
 			parsedData = result.ast;
 
 			// Load imports
@@ -134,6 +140,12 @@
 		} catch (_) {
 			/* Footer.svelte not present — skip */
 		}
+
+		// Tell the parent we are ready so it can (re)send the current
+		// edit/browse mode; the iframe load event fires before init()
+		// finishes, so a mode message sent then can be missed after
+		// the post-save preview reload.
+		window.parent.postMessage({ type: 'svelteframe_READY' }, '*');
 	}
 
 	function resolveProps(props: Record<string, string>) {

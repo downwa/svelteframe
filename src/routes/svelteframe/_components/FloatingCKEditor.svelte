@@ -16,8 +16,13 @@
 	// Use a flag to ignore the first "change" event which is usually just CKEditor normalizing the HTML
 	let hasInteracted = false;
 
-	// When the window opens, take a snapshot
-	$: if (visible && content !== initialContent && initialContent === '') {
+	// When the window opens (or navigation swaps the segment), take a
+	// snapshot of the new content. The parent only changes `content`
+	// when a different segment is selected, never while typing, so
+	// following it here cannot clobber in-progress edits. (The old
+	// initialContent === '' guard left the previous segment's text in
+	// the editor when reopening for another segment.)
+	$: if (visible && content !== initialContent) {
 		initialContent = content;
 		localContent = content; // Sync the buffer with the truth
 		hasInteracted = false;

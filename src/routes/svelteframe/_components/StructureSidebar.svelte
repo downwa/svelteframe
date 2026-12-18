@@ -33,6 +33,7 @@
 			});
 			if (res.ok) {
 				const data = await res.json();
+				if (data.reverted) dispatch('reverted', data.reverted);
 				// Helper to recursively format (filter hidden, add UI state)
 				const formatSegments = (list: any[]): any[] => {
 					return list
@@ -164,6 +165,10 @@
 	 * order within the same source file as the current segment.
 	 * Returns { segment, parentId } or null at either end.
 	 */
+	export function reload() {
+		if (filePath) return loadStructure(filePath);
+	}
+
 	export function getAdjacentEditableSegment(segmentId: string, direction: 1 | -1) {
 		const flat: { segment: any; parentId: string | null }[] = [];
 		const walk = (list: any[], parentId: string | null) => {

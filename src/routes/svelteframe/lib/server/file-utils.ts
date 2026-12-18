@@ -50,6 +50,49 @@ export async function createBackup(filePath: string): Promise<string | null> {
 
 
 /**
+ * Restore the most recent editor backup of a file, used when the
+ * current content no longer parses (a save corrupted it). Only
+ * reverts when the newest backup was taken shortly before the file's
+ * last modification (i.e. it really is the pre-save copy of the most
+ * recent change), so a file broken by hand long after the last
+ * editor save is not silently rolled back.
+ *
+ * Returns the backup file name restored, or null if none applied.
+ */
+export async function revertToLatestBackup(filePath: string): Promise<string | null> {
+    try {
+        const dir = path.dirname(filePath);
+        const backupDir = path.join(dir, 'backups');
+        const fileName = path.basename(filePath);
+        const entries = await fs.readdir(backupDir);
+        const backups = entries
+            .filter((f) => f.startsWith('backup-') && f.endsWith(`_${fileName}`))
+            .sort()
+            .reverse();
+        if (backups.length === 0) return null;
+
+        const backupPath = path.join(backupDir, backups[0]);
+        const [fileStat, backupStat] = await Promise.all([fs.stat(filePath), fs.stat(backupPath)]);
+        const ageMs = fileStat.mtimeMs - backupStat.mtimeMs;
+        if (ageMs < 0 || ageMs > 24 * 60 * 60 * 1000) return null;
+
+        const [current, backup] = await Promise.all([
+            fs.readFile(filePath, 'utf-8'),
+            fs.readFile(backupPath, 'utf-8')
+        ]);
+        if (current === backup) return null;
+
+        await writeFileAtomic(filePath, backup);
+        return backups[0];
+    } catch (error: any) {
+        if (error.code !== 'ENOENT') {
+            console.warn(`Failed to revert ${filePath} from backup:`, error);
+        }
+        return null;
+    }
+}
+
+/**
  * Atomically write data to a file using temp file + rename pattern.
  * This prevents partial writes from corrupting the file.
  * 

@@ -67,6 +67,34 @@
 	let activeFloatingContent = '';
 	let canPrevSegment = false;
 	let canNextSegment = false;
+	let toastMessage = '';
+	let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function showToast(message: string, ms = 8000) {
+		toastMessage = message;
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toastMessage = ''), ms);
+	}
+
+	function showRevertedToast(filePath: string) {
+		showToast(
+			`That change broke ${filePath}, so it was reverted to the most recent backup. ` +
+				'Details are in the server log; please report this to the developer so it can be fixed.',
+			12000
+		);
+	}
+
+	async function refreshAfterSave() {
+		// Segment offsets shift after every save, so reload the
+		// structure tree, AST, and preview before any further edit.
+		await Promise.all([
+			sidebarRef?.reload?.(),
+			selectedFile ? loadAST(selectedFile.path) : Promise.resolve()
+		]);
+		if (iframeSrc) {
+			iframeSrc = `${iframeSrc.split('?')[0]}?t=${Date.now()}`;
+		}
+	}
 	let activeSegment: any = null;
 	let activeRect: DOMRect | null = null;
 	let isEditingContent = false; // True if FloatingCKEditor is open
@@ -195,6 +223,7 @@
 			});
 			if (res.ok) {
 				const data = await res.json();
+				if (data.reverted) showRevertedToast(data.reverted.filePath);
 				head = ''; // analyze doesn't return head yet, but that's fine for now
 				props = data.props || [];
 				// Filter components/HTML from top-level segments
@@ -242,6 +271,17 @@
 	// --- Event Handling ---
 
 	function handleIframeMessage(event: MessageEvent) {
+		if (event.data.type === 'svelteframe_READY') {
+			iframe?.contentWindow?.postMessage(
+				{ type: 'svelteframe_SET_MODE', mode: editMode ? 'edit' : 'browse' },
+				'*'
+			);
+		}
+		if (event.data.type === 'svelteframe_REVERTED') {
+			showRevertedToast(event.data.filePath);
+			sidebarRef?.reload?.();
+			if (selectedFile) loadAST(selectedFile.path);
+		}
 		if (event.data.type === 'svelteframe_CLICK_TARGET') {
 			const { id, rect, category, path, parentId } = event.data;
 			handleTargetClick(id, rect, category, path, parentId);
@@ -495,24 +535,30 @@
 						filePath: targetFile,
 						start: activeSegment.start,
 						end: activeSegment.end,
-						newContent: newContent
+						newContent: newContent,
+						expectedContent: activeSegment.content
 						// outputSuffix removed to save to actual file
 					})
 				});
 				if (res.ok) {
 					const result = await res.json();
-					console.log(`[EditorPane] Saved to test file: ${result.outputPath}`);
-					// alert removed per user request
+					console.log(`[EditorPane] Saved to ${result.outputPath}`);
 					dispatch('saved', { path: targetFile, testPath: result.outputPath });
 					isEditingContent = false;
-					// Skip reload for test saves
+					activeSegment = null;
+					await refreshAfterSave();
+					showToast('Saved.', 3000);
 				} else {
 					const error = await res.json();
-					alert(`Save failed: ${error.error}`);
+					console.error('[EditorPane] Save failed:', error);
+					isEditingContent = false;
+					activeSegment = null;
+					await refreshAfterSave();
+					showToast(error.error || 'Save failed.', 12000);
 				}
 			} catch (e: any) {
 				console.error('Patch failed', e);
-				alert(`Save error: ${e.message}`);
+				showToast(`Save error: ${e.message}`, 12000);
 			}
 		}
 	}
@@ -898,6 +944,7 @@
 					{activeComponentId}
 					{activeSegmentId}
 					on:edit={handleSegmentEdit}
+					on:reverted={(e) => showRevertedToast(e.detail.filePath)}
 					on:select={handleSidebarSelect}
 					on:request-properties={() => {
 						showFloatingProperties = true;
@@ -1048,9 +1095,29 @@
 			/>
 		</div>
 	</div>
+
+	{#if toastMessage}
+		<div class="editor-toast" role="alert">{toastMessage}</div>
+	{/if}
 </div>
 
 <style>
+	.editor-toast {
+		position: fixed;
+		left: 50%;
+		bottom: 24px;
+		transform: translateX(-50%);
+		z-index: 6000;
+		max-width: min(720px, 90vw);
+		background: #333;
+		color: #fff;
+		padding: 12px 18px;
+		border-radius: 8px;
+		box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+		font-size: 0.95rem;
+		line-height: 1.4;
+	}
+
 	.nav-btn {
 		font-size: 1.1rem;
 		padding: 0 8px;

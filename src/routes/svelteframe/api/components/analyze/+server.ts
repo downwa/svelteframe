@@ -4,6 +4,7 @@ import { join, dirname } from 'path';
 import type { RequestHandler } from './$types';
 import * as svelte from 'svelte/compiler';
 import { generateStableId, getWrapperSignature } from '$routes/svelteframe/lib/server/stable-id';
+import { revertToLatestBackup } from '$routes/svelteframe/lib/server/file-utils';
 import { parse } from '@typescript-eslint/parser';
 import { walk as estreeWalk } from 'estree-walker';
 import { generate } from 'astring';
@@ -50,7 +51,9 @@ function hasLogicDescendants(node: any): boolean {
  */
 function resolveComponentPath(importSource: string, currentFilePath: string): string {
     // Handle $lib alias
-    let resolved = importSource.replace(/^\$lib\//, 'src/lib/');
+    let resolved = importSource
+        .replace(/^\$lib\//, 'src/lib/')
+        .replace(/^\$routes\//, 'src/routes/');
 
     // Handle relative imports
     if (resolved.startsWith('.')) {
@@ -304,22 +307,39 @@ async function analyzeFile(
 }
 
 export const POST: RequestHandler = async ({ request, locals }: any) => {
+    let filePath: string | undefined;
+    let resolvedMaxDepth = 5;
     try {
         const body = await request.json();
-        const { filePath, maxDepth } = body;
+        filePath = body.filePath;
+        const { maxDepth } = body;
 
         if (!filePath) {
             return json({ success: false, error: 'filePath is required' }, { status: 400 });
         }
 
         const userPrefs = locals.user?.preferences;
-        const resolvedMaxDepth = maxDepth ?? userPrefs?.parsingDepth ?? 5;
+        resolvedMaxDepth = maxDepth ?? userPrefs?.parsingDepth ?? 5;
 
         const result = await analyzeFile(filePath, resolvedMaxDepth);
         return json(result);
 
     } catch (e: any) {
         console.error('Error analyzing component:', e);
+        // If a recent save corrupted the file, restore its pre-save
+        // backup and retry once, flagging the revert for a user toast.
+        if (filePath) {
+            const backup = await revertToLatestBackup(join(process.cwd(), filePath));
+            if (backup) {
+                console.error(`[analyze] Reverted ${filePath} to backup ${backup} after parse failure.`);
+                try {
+                    const result = await analyzeFile(filePath, resolvedMaxDepth);
+                    return json({ ...result, reverted: { filePath, backup, error: e.message } });
+                } catch (retryError: any) {
+                    console.error('Error analyzing component after revert:', retryError);
+                }
+            }
+        }
         return json({ success: false, error: e.message }, { status: 500 });
     }
 };

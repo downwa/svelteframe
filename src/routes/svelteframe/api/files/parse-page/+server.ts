@@ -11,6 +11,7 @@ import { createHash } from 'crypto';
 import { parse } from '@typescript-eslint/parser';
 import { generate } from 'astring';
 import { generateStableId as generateSegmentId } from '$routes/svelteframe/lib/server/stable-id';
+import { revertToLatestBackup } from '$routes/svelteframe/lib/server/file-utils';
 
 function getNodeText(node: any, source: string): string {
   if (!node || node.start === undefined || node.end === undefined) return '';
@@ -172,8 +173,23 @@ export const POST: RequestHandler = async ({ request }: any) => {
   try {
     const { filePath } = await request.json();
     const projectRoot = process.cwd();
-    const content = await readFile(join(projectRoot, filePath), 'utf-8');
-    const svelteAst = svelte.parse(content);
+    let content = await readFile(join(projectRoot, filePath), 'utf-8');
+    let reverted: { filePath: string; backup: string; error: string } | null = null;
+    let svelteAst: any;
+    try {
+      svelteAst = svelte.parse(content);
+    } catch (parseError: any) {
+      // A recent save may have corrupted the file: restore its
+      // pre-save backup and continue, flagging the revert so the
+      // editor can toast the user. Still logged for debugging.
+      console.error('Error parsing Svelte page:', parseError);
+      const backup = await revertToLatestBackup(join(projectRoot, filePath));
+      if (!backup) throw parseError;
+      console.error(`[parse-page] Reverted ${filePath} to backup ${backup} after parse failure.`);
+      reverted = { filePath, backup, error: parseError.message };
+      content = await readFile(join(projectRoot, filePath), 'utf-8');
+      svelteAst = svelte.parse(content);
+    }
 
     const imports: {
       specifiers: { name: string; type: string }[];
@@ -615,6 +631,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
 
     return json({
       success: true,
+      reverted,
       ast: {
         imports,
         importedObjects: resolvedImports,
