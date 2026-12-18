@@ -148,7 +148,7 @@
 
 <style>
 	.overlay {
-		position: fixed; inset: 0; z-index: 7000;
+		position: fixed; inset: 0; z-index: 10010; /* above onboarding tour popover (10001) */
 		background: rgba(0, 0, 0, 0.55);
 		display: flex; align-items: center; justify-content: center;
 	}

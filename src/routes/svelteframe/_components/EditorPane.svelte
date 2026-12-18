@@ -14,6 +14,7 @@
 	import PropertyEditor from './PropertyEditor.svelte'; // Type only? No, for ref
 	import StructureSidebar from './StructureSidebar.svelte';
 	import LiveGitSetup from './LiveGitSetup.svelte';
+	import LiveEditsPanel from './LiveEditsPanel.svelte';
 	import Onboarding from './Onboarding.svelte';
 	import { invalidate } from '$app/navigation';
 	import { browser } from '$app/environment';
@@ -71,6 +72,14 @@
 	let toastMessage = '';
 	let toastTimer: ReturnType<typeof setTimeout> | undefined;
 	let showLiveGitSetup = false;
+	let showLiveEdits = false;
+	let liveEditCount = 0;
+	async function refreshLiveEditCount() {
+		try {
+			const res = await fetch('/svelteframe/api/live-registry');
+			if (res.ok) liveEditCount = Object.keys((await res.json()).entries || {}).length;
+		} catch { /* not logged in / not configured */ }
+	}
 	let liveGitChecked = false;
 
 	// On first save: warn if live editing is recorded but disabled,
@@ -729,6 +738,7 @@
 	}
 
 	onMount(() => {
+		void refreshLiveEditCount();
 		window.addEventListener('message', handleIframeMessage);
 		return () => {
 			window.removeEventListener('message', handleIframeMessage);
@@ -937,6 +947,25 @@
 						y2="9"
 					></line><line x1="9" y1="21" x2="9" y2="9"></line></svg
 				>
+			</button>
+
+			<button
+				class="tool-btn live-edits-btn"
+				on:click={() => (showLiveEdits = true)}
+				title="Live edits: review and selectively revert edited pages/components"
+			>
+				<svg
+					width="18"
+					height="18"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					><polyline points="1 4 1 10 7 10"></polyline><path
+						d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"
+					></path></svg
+				>
+				{#if liveEditCount > 0}<span class="live-badge">{liveEditCount}</span>{/if}
 			</button>
 
 			<div class="separator"></div>
@@ -1162,6 +1191,13 @@
 	{/if}
 
 	<LiveGitSetup bind:visible={showLiveGitSetup} on:close={() => (showLiveGitSetup = false)} />
+	{#if showLiveEdits}
+		<LiveEditsPanel
+			on:close={() => (showLiveEdits = false)}
+			on:count={(e) => (liveEditCount = e.detail)}
+			on:changed={() => window.location.reload()}
+		/>
+	{/if}
 </div>
 
 <style>
@@ -1218,6 +1254,20 @@
 		display: flex;
 		gap: 5px;
 		align-items: center;
+	}
+	.live-edits-btn {
+		position: relative;
+	}
+	.live-badge {
+		position: absolute;
+		top: -4px;
+		right: -4px;
+		background: #007acc;
+		color: white;
+		border-radius: 8px;
+		font-size: 0.65rem;
+		line-height: 1;
+		padding: 2px 5px;
 	}
 	a.tool-btn {
 		display: inline-flex;

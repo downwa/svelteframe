@@ -3,6 +3,7 @@ import { json, error } from '@sveltejs/kit';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
+import { restoreBackup } from '$routes/svelteframe/lib/server/live-revert';
 
 type FileEntry = {
   path: string;
@@ -148,7 +149,7 @@ function formatFileEntries(
 }
 
 // POINT 11: Add a new POST handler for restoring backups
-export async function POST({ request }: any) {
+export async function POST({ request, locals }: any) {
   const body = await request.json();
   const { action } = body;
 
@@ -226,26 +227,12 @@ export async function POST({ request }: any) {
   if (action === 'restore') {
     const { filePath, backupFile } = body;
     try {
-      const fullPath = path.resolve(filePath);
-      const dir = path.dirname(fullPath);
-      const backupPath = path.resolve(dir, backupFile);
-
-      // 1. Create a new backup of the current file
-      const now = new Date();
-      const timestamp = now
-        .toISOString()
-        .slice(0, 19)
-        .replace('T', '_')
-        .replace(/:/g, '-');
-      const newBackupName = `backup-${timestamp}_${path.basename(filePath)}`;
-      const newBackupPath = path.resolve(dir, newBackupName);
-
-      await fs.rename(fullPath, newBackupPath);
-
-      // 2. Copy the selected backup to the original filename
-      await fs.copyFile(backupPath, fullPath);
-
-      return json({ success: true, message: `Restored ${filePath} from ${backupFile}.` });
+      const result = await restoreBackup(filePath, backupFile, locals.user?.id ?? null);
+      return json({
+        success: true,
+        message: `Restored ${filePath} from ${backupFile}.`,
+        ...result
+      });
     } catch (e: any) {
       console.error('Restore error:', e);
       throw error(500, `Failed to restore file: ${e.message}`);

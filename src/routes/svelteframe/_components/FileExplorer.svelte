@@ -32,6 +32,7 @@
 	let contextFile: FileEntry | null = null;
 	let backupFiles: string[] = [];
 	let showRestoreSubMenu = false;
+	let contextIsLive = false;
 
 	$: if (expandComponents) {
 		Object.keys(componentTree).forEach((folder) => {
@@ -95,17 +96,48 @@
 		showContextMenu = true;
 		showRestoreSubMenu = false;
 		backupFiles = [];
+		contextIsLive = false;
 
 		try {
-			const res = await fetch(
-				`/svelteframe/api/files/backups?path=${encodeURIComponent(file.path)}`
-			);
-			if (res.ok) {
-				backupFiles = await res.json();
+			const [res, regRes] = await Promise.all([
+				fetch(`/svelteframe/api/files/backups?path=${encodeURIComponent(file.path)}`),
+				fetch('/svelteframe/api/live-registry')
+			]);
+			if (res.ok) backupFiles = await res.json();
+			if (regRes.ok) {
+				const registry = await regRes.json();
+				contextIsLive = Boolean(registry.entries?.[file.path]);
 			}
 		} catch (e) {
 			debugError("Couldn't fetch backups", e);
 		}
+	}
+
+	function formatBackupLabel(backup: string): string {
+		const m = backup.match(/^backup-(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})/);
+		return m ? `${m[1]} ${m[2]}:${m[3]}:${m[4]}` : backup;
+	}
+
+	async function handleLiveAction(action: 'undo-last' | 'revert-compiled') {
+		if (!contextFile) return;
+		const label = action === 'undo-last' ? 'undo the last edit to' : 'revert to the compiled version of';
+		if (!confirm(`Are you sure you want to ${label} ${contextFile.path}? The current version will be backed up first.`)) return;
+		try {
+			const res = await fetch('/svelteframe/api/live-registry', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ action, path: contextFile.path })
+			});
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				throw new Error(err.message || `HTTP ${res.status}`);
+			}
+			window.location.reload();
+		} catch (e) {
+			debugError('Revert failed', e);
+			alert(`Error reverting file: ${e}`);
+		}
+		closeContextMenu();
 	}
 
 	function closeContextMenu() {
@@ -215,6 +247,14 @@
 	>
 		<button class="menu-item" on:click={handleRename}>Rename...</button>
 		<button class="menu-item danger" on:click={handleDelete}>Delete</button>
+		{#if backupFiles.length > 0}
+			<button class="menu-item" on:click={() => handleLiveAction('undo-last')}>Undo last edit</button>
+		{/if}
+		{#if contextIsLive}
+			<button class="menu-item" on:click={() => handleLiveAction('revert-compiled')}
+				>Revert to compiled version</button
+			>
+		{/if}
 
 		<div
 			class="menu-item has-submenu"
@@ -239,7 +279,7 @@
 				<div class="sub-menu" role="menu">
 					{#each backupFiles as backup}
 						<button class="menu-item" on:click={() => handleRestore(backup)}>
-							{backup.replace(`_${contextFile.name}`, '')}
+							{formatBackupLabel(backup)}
 						</button>
 					{/each}
 				</div>

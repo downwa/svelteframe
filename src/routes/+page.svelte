@@ -39,11 +39,11 @@
 
 <main class="home">
 	<section class="cards">
-		<a class="card" href="/svelteframe/setup">
+		<a class="card" href="/svelteframe/setup" data-sveltekit-preload-data="off">
 			<h2>Setup</h2>
 			<p>First-run configuration: admin account, email delivery, and security settings.</p>
 		</a>
-		<a class="card" href="/svelteframe/portal">
+		<a class="card" href="/svelteframe/portal" data-sveltekit-preload-data="off">
 			<h2>User Portal</h2>
 			<p>Sign in to manage your profile, keys, and the actions your account can access.</p>
 		</a>
@@ -51,7 +51,7 @@
 			<h2>Content Editor</h2>
 			<p>Edit pages and components in the browser (available in development builds).</p>
 		</a>
-		<a class="card" href="/svelteframe/portal/api-explorer">
+		<a class="card" href="/svelteframe/portal/api-explorer" data-sveltekit-preload-data="off">
 			<h2>API Explorer</h2>
 			<p>Browse and test the SvelteFrame HTTP APIs your account can reach.</p>
 		</a>
@@ -59,13 +59,7 @@
 
 	<section class="about">
 		<h2>About this site</h2>
-		<p>
-			This home page is the stock SvelteFrame landing page. Replace it with your own
-			content, or edit it in place with the Content Editor while running
-			<code>bun run dev</code>. Editor-only markup (the <code>data-sp-id</code> /
-			<code>data-sp-file</code> attributes the editor uses to map clicks back to source
-			files) is compiled in only for editing builds; production builds ship clean HTML.
-		</p>
+		<p>This home page is the stock SvelteFrame landing page. Replace it with your own content, or edit it in place with the Content Editor while running <code>bun run dev</code>. Editor-only markup (the <code>data-sp-id</code> / <code>data-sp-file</code> attributes the editor uses to map clicks back to source files) is compiled in only for editing builds; production builds ship clean HTML source.</p>
 	</section>
 </main>
 
