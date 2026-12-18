@@ -52,7 +52,7 @@
 			<p>Edit pages and components in the browser (available in development builds).</p>
 		</a>
 		<a class="card" href="/svelteframe/portal/api-explorer" data-sveltekit-preload-data="off">
-			<h2>API Explorer</h2>
+			<h2>API Explorer XYZ</h2>
 			<p>Browse and test the SvelteFrame HTTP APIs your account can reach.</p>
 		</a>
 	</section>
