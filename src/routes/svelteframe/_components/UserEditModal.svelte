@@ -240,7 +240,25 @@
 		loadAuthSites();
 	});
 
-	$: groupedRoles = groupOrder.map((group) => ({
+	// Display order for preset-role groups in the dropdown. This
+	// definition was accidentally deleted in the host SSO commit that
+	// added the 'External Sites' group, leaving groupedRoles referencing
+	// an undefined groupOrder and 500-ing /svelteframe/useradmin on
+	// first login. Any group not listed here is appended in discovery
+	// order so new role sources cannot silently disappear.
+	const groupOrder = [
+		'Administrative',
+		'Editors',
+		'Asset Management',
+		'Portal',
+		'Portal Add-ons',
+		'External Sites'
+	];
+
+	$: groupedRoles = [
+		...groupOrder,
+		...new Set(PRESET_ROLES.map((role) => role.group).filter((g) => !groupOrder.includes(g)))
+	].map((group) => ({
 		group,
 		roles: PRESET_ROLES.map((role, index) => ({ role, index })).filter(
 			(r) => r.role.group === group
