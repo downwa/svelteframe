@@ -4,8 +4,9 @@ import { join } from 'path';
 import type { RequestHandler } from './$types';
 import { createBackup, writeFileAtomic } from '$routes/svelteframe/lib/server/file-utils';
 import * as svelte from 'svelte/compiler';
+import { recordModifiedFile } from '$routes/svelteframe/lib/server/live-registry';
 
-export const POST: RequestHandler = async ({ request }: any) => {
+export const POST: RequestHandler = async ({ request, locals }: any) => {
     try {
         const { filePath, start, end, newContent, expectedContent, outputSuffix = '', fullReplace = false } = await request.json();
 
@@ -71,6 +72,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
 
         // 5. Atomic Write
         await writeFileAtomic(outputPath, patchedContent);
+        await recordModifiedFile(filePath, locals?.user?.username || null).catch(() => {});
 
         return json({
             success: true,

@@ -245,7 +245,12 @@ export const POST: RequestHandler = async ({ request }: any) => {
               if (assetPath.startsWith('./') || assetPath.startsWith('../')) {
                 assetPath = join(dirname(filePath), assetPath).replace(/\\/g, '/');
               }
-              for (const spec of specifiers) scope[spec.name] = '/' + assetPath;
+              // Asset endpoint URL works in dev and production alike
+              // (a raw /src/... URL 404s without the Vite dev server).
+              for (const spec of specifiers) {
+                scope[spec.name] =
+                  '/svelteframe/api/files/asset?path=' + encodeURIComponent(assetPath);
+              }
             }
             managedIndices.push({ start: node.range[0], end: node.range[1] });
           } else if (

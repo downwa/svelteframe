@@ -81,6 +81,28 @@ and keep `data/` on persistent storage. The build always runs with
 editing — a development-mode server bundle paired with the production
 client bundle breaks hydration.
 
+### Live site editing (experimental)
+
+If the `src/` tree is present alongside the production build, set
+`SVELTEFRAME_LIVE_EDIT=1` to serve editor-modified pages from source:
+saves are recorded in `data/modified-routes.json`, requests for a
+modified page (or any page, after a shared component/layout edit) are
+rerouted to a source-compiled rendering, and everything else serves
+from the compiled build. `DELETE /svelteframe/api/live-registry?path=<sourcePath>`
+(admin/editor) reverts a file to the built version. Phase 1 limits:
+live pages render client-side with empty `data`; `+page.server.ts`,
+layouts' server loads, and form actions are not executed live and
+still need a rebuild. Only enable this where editors are trusted —
+live rendering serves compiled source modules to visitors.
+
+With `SVELTEFRAME_LIVE_GIT_PUSH=1` (and the site running from a git
+checkout with push credentials), saves are also committed and pushed
+in the background — debounced (`SVELTEFRAME_LIVE_GIT_DEBOUNCE_MS`,
+default 15000) so bursts of edits become one commit — triggering CI
+(e.g. GitHub Actions) to rebuild and redeploy the compiled site. Only
+edited `src/` files are staged. Sync status is at
+`GET /svelteframe/api/live-registry`.
+
 ## Integrating into an existing SvelteKit project
 
 SvelteFrame lives under `src/routes/svelteframe/` plus a small host

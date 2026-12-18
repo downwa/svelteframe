@@ -228,6 +228,14 @@ function isAnonymousAllowed(event: RequestEvent): boolean {
 
   // API Check
   if (url.pathname.startsWith(API_ROUTE_PREFIX)) {
+    // Live-edited pages load compiled source modules/assets as
+    // anonymous visitors; those endpoints enforce the public-module
+    // guard themselves.
+    if (
+      process.env.SVELTEFRAME_LIVE_EDIT === '1' &&
+      (url.pathname === '/svelteframe/api/editor-component' ||
+        url.pathname === '/svelteframe/api/files/asset')
+    ) return true;
     return ANONYMOUS_API_ROUTES.some((p) => url.pathname.startsWith(p)) ||
       (url.pathname === '/svelteframe/api/project-structure' && !!cookies.get('svelteframe_setup_session'));
   }
@@ -240,6 +248,11 @@ function isAnonymousAllowed(event: RequestEvent): boolean {
 
   // Mobile Signature Capture
   if (url.pathname.startsWith('/svelteframe/capture/')) return true;
+
+  // Live-edited pages are public site pages rendered from source;
+  // the live route's load 404s unless live editing is enabled and
+  // the route is registered as modified.
+  if (url.pathname === '/svelteframe/live' || url.pathname.startsWith('/svelteframe/live/')) return true;
 
   return false;
 }

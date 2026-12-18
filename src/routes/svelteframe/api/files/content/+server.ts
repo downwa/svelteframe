@@ -3,6 +3,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { json, error } from '@sveltejs/kit';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
+import { recordModifiedFile } from '$routes/svelteframe/lib/server/live-registry';
 
 // GET /svelteframe/api/files/content?path=<filepath>
 export async function GET({ url, locals }: any) {
@@ -57,6 +58,7 @@ export async function POST({ request, locals }: any) {
 
       await writeFileAtomic(resolvedPath, content, 'utf-8');
     });
+    await recordModifiedFile(filePath, locals.user?.username || null).catch(() => {});
 
     // --- NEW: Multi-Stage PR Flow ---
     const DEPLOY_STAGE = process.env.DEPLOY_STAGE;

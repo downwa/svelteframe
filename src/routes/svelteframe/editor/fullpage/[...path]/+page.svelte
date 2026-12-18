@@ -1,8 +1,13 @@
 <script lang="ts">
 	import { onMount, tick, setContext } from 'svelte';
 	import { page } from '$app/stores';
+	import { dev } from '$app/environment';
+	import { installRuntimeRegistry } from '$routes/svelteframe/lib/client/runtime-registry';
 	import { debugLog, debugError } from '$routes/svelteframe/lib/debug';
 	import ComponentWrapper from './ComponentWrapper.svelte';
+
+	// Compiled-from-source components bind runtime imports from here.
+	installRuntimeRegistry();
 
 	let FooterComponent: any = null;
 	// True when the page being edited already renders its own <Footer />,
@@ -58,7 +63,15 @@
 			if (!cleanPath.startsWith('/')) cleanPath = '/' + cleanPath;
 			cleanPath = cleanPath.replace(/\/{2,}/g, '/');
 
-			const module = await import(/* @vite-ignore */ cleanPath);
+			if (dev) {
+				// Vite dev server serves and compiles source modules.
+				const module = await import(/* @vite-ignore */ cleanPath);
+				return module.default;
+			}
+			// Production: compile from source on the server.
+			const module = await import(
+				/* @vite-ignore */ `/svelteframe/api/editor-component?path=${encodeURIComponent(cleanPath.slice(1))}`
+			);
 			return module.default;
 		} catch (e) {
 			console.error(`Failed to load component ${importPath}`, e);
@@ -134,9 +147,7 @@
 		// Dynamically load Footer if it exists and the page does not
 		// already render its own
 		if (!pageHasFooter) try {
-			const footerPath = '/src/lib/components/Footer.svelte';
-			const mod = await import(/* @vite-ignore */ footerPath);
-			FooterComponent = mod.default;
+			FooterComponent = await loadComponent('$lib/components/Footer.svelte');
 		} catch (_) {
 			/* Footer.svelte not present — skip */
 		}
