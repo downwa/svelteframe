@@ -9,7 +9,7 @@
     It overrides the parent /svelteframe layout, which has a dark theme
     and disables scrolling.
   */
-  :global(html, body) {
+  :global(html:has(.sp-layout), body:has(.sp-layout)) {
     background-color: #ffffff;
     color: #212529;
     /* Re-enable scrolling that the parent layout disabled */

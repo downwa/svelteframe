@@ -18,11 +18,12 @@
 	// This will be true for the main IDE page, but false for the portal, user admin, setup, and fullpage editor.
 	$: isIdeRoute = !scrollableRoutes.some((p) => $page.url.pathname.startsWith(p));
 
-	$: userTheme = $page.data.user?.preferences?.theme || (isIdeRoute ? 'dark' : 'light');
+	// Dark mode only by user choice (User Portal preference).
+	$: userTheme = $page.data.user?.preferences?.theme || 'light';
 	$: themeClass = userTheme === 'light' ? 'sp-theme-light' : 'sp-theme-dark';
 </script>
 
-<div class="svelteframe-root {themeClass}" class:ide-theme={isIdeRoute}>
+<div class="svelteframe-root sp-layout {themeClass}" class:ide-theme={isIdeRoute}>
 	<slot />
 </div>
 
@@ -30,7 +31,7 @@
 	/*
     This rule correctly handles the IDE theme, locking the body scroll.
   */
-	:global(html:has(.svelteframe-root.ide-theme), body:has(.svelteframe-root.ide-theme)) {
+	:global(html:has(.sp-layout.ide-theme), body:has(.sp-layout.ide-theme)) {
 		margin: 0;
 		padding: 0;
 		height: 100vh;
@@ -39,8 +40,8 @@
 
 	/* This ensures the body can scroll on pages like useradmin */
 	:global(
-		html:has(.svelteframe-root:not(.ide-theme)),
-		body:has(.svelteframe-root:not(.ide-theme))
+		html:has(.sp-layout:not(.ide-theme)),
+		body:has(.sp-layout:not(.ide-theme))
 	) {
 		height: auto;
 		overflow: auto;

@@ -268,7 +268,7 @@
 {/if}
 
 <style>
-	:global(body) {
+	:global(body:has(.sp-layout)) {
 		overflow: hidden;
 		margin: 0;
 		padding: 0;

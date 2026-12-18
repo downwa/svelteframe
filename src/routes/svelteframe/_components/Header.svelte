@@ -56,7 +56,7 @@
 	}
 
 	$: user = $page.data.user;
-	$: currentTheme = user?.preferences?.theme || 'dark';
+	$: currentTheme = user?.preferences?.theme || 'light';
 
 	async function toggleTheme() {
 		if (!user) return;

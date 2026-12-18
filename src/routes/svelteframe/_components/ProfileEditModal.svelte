@@ -205,7 +205,7 @@
 		}
 	}
 
-	$: currentTheme = (user?.preferences as any)?.theme || 'dark';
+	$: currentTheme = (user?.preferences as any)?.theme || 'light';
 </script>
 
 {#if show}

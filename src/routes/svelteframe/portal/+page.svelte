@@ -1353,7 +1353,7 @@
 <style>
 	/* Dev tools are defined below after action-card */
 
-	:global(html, body) {
+	:global(html:has(.sp-layout), body:has(.sp-layout)) {
 		margin: 0;
 		padding: 0;
 		background-color: #f8f9fa; /* Light grey background */

@@ -418,7 +418,7 @@ console.log('AI Response Started...');
 </div>
 
 <style>
-	:global(body) {
+	:global(body:has(.sp-layout)) {
 		background-color: #0f172a !important; /* Eliminate white gap */
 		margin: 0;
 		padding: 0;

@@ -6,6 +6,10 @@
 	import { env } from '$env/dynamic/public';
 	const appName = env?.PUBLIC_APP_NAME || 'SvelteFrame';
 	import VoiceEditor from './VoiceEditor.svelte';
+	// Theme variables must be present from first render; otherwise they
+	// arrive later via hover-preload of a /svelteframe route's CSS and
+	// the bar (and body, via layout globals) flips theme on mouseover.
+	import '../theme.css';
 	import { closeMenu } from '$lib/menuStateStore';
 
 	let showVoiceEditor = false;
@@ -18,9 +22,9 @@
 	// Issue 3: Use 'preview' parameter to hide bar in the IDE iframe
 	$: isPreview = $page.url.searchParams.get('preview') === 'true';
 
-	// Issue 1: Robust Theme Detection
-	// We look for preferences.theme. If missing, we default to 'dark'
-	$: currentTheme = user?.preferences?.theme || 'dark';
+	// Dark mode only by user choice (User Portal preference);
+	// no preference means light.
+	$: currentTheme = user?.preferences?.theme || 'light';
 	$: themeClass = currentTheme === 'light' ? 'sp-theme-light' : 'sp-theme-dark';
 
 	function checkAdmin(u: any) {

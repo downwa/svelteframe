@@ -163,7 +163,7 @@
 </div>
 
 <style>
-	:global(html, body) {
+	:global(html:has(.sp-layout), body:has(.sp-layout)) {
 		margin: 0;
 		padding: 0;
 		width: 100%;

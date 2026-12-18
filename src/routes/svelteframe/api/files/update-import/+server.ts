@@ -4,6 +4,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
+import { recordModifiedFile } from '$routes/svelteframe/lib/server/live-registry';
 import * as svelte from 'svelte/compiler';
 import { parse } from '@typescript-eslint/parser';
 import { generate } from 'astring';
@@ -129,6 +130,7 @@ export const POST: RequestHandler = async ({ request, locals }: any) => {
             await writeFileAtomic(fullPath, result, 'utf-8');
         });
 
+        await recordModifiedFile(filePath, locals?.user?.username || null).catch(() => {});
         return json({ success: true });
     } catch (e: any) {
         console.error('Error updating imported object:', e);

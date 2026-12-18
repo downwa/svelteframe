@@ -13,6 +13,7 @@
 	import FloatingCKEditor from './FloatingCKEditor.svelte';
 	import PropertyEditor from './PropertyEditor.svelte'; // Type only? No, for ref
 	import StructureSidebar from './StructureSidebar.svelte';
+	import LiveGitSetup from './LiveGitSetup.svelte';
 	import Onboarding from './Onboarding.svelte';
 	import { invalidate } from '$app/navigation';
 	import { browser } from '$app/environment';
@@ -69,6 +70,21 @@
 	let canNextSegment = false;
 	let toastMessage = '';
 	let toastTimer: ReturnType<typeof setTimeout> | undefined;
+	let showLiveGitSetup = false;
+	let liveGitChecked = false;
+
+	// On first save, if live-edit git push is enabled but the checkout
+	// has no working upstream/credentials, offer the setup walkthrough.
+	async function maybeOfferLiveGitSetup() {
+		if (liveGitChecked) return;
+		liveGitChecked = true;
+		try {
+			const res = await fetch('/svelteframe/api/live-git');
+			if (!res.ok) return;
+			const status = await res.json();
+			if (status.enabled && status.needsSetup) showLiveGitSetup = true;
+		} catch { /* git push not configured; stay quiet */ }
+	}
 
 	function showToast(message: string, ms = 8000) {
 		toastMessage = message;
@@ -548,6 +564,7 @@
 					activeSegment = null;
 					await refreshAfterSave();
 					showToast('Saved.', 3000);
+					void maybeOfferLiveGitSetup();
 				} else {
 					const error = await res.json();
 					console.error('[EditorPane] Save failed:', error);
@@ -1099,6 +1116,8 @@
 	{#if toastMessage}
 		<div class="editor-toast" role="alert">{toastMessage}</div>
 	{/if}
+
+	<LiveGitSetup bind:visible={showLiveGitSetup} on:close={() => (showLiveGitSetup = false)} />
 </div>
 
 <style>

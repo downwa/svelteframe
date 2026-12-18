@@ -7,6 +7,7 @@ import { writeFile } from 'fs/promises';
 import path from 'path';
 import type { RequestHandler } from './$types';
 import { hasPermission } from '$routes/svelteframe/lib/client/access';
+import { recordModifiedFile } from '$routes/svelteframe/lib/server/live-registry';
 
 function reconstructSvelteFile(ast: any): string {
   const parts: string[] = [];
@@ -142,6 +143,7 @@ export const POST: RequestHandler = async ({ request, locals }: any) => {
 
     const backupPath = await createBackup(filePath);
     await writeFile(path.resolve(filePath), fileContent, 'utf-8');
+    await recordModifiedFile(filePath, locals?.user?.username || null).catch(() => {});
 
     return json({
       success: true,

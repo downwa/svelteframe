@@ -101,7 +101,12 @@ in the background — debounced (`SVELTEFRAME_LIVE_GIT_DEBOUNCE_MS`,
 default 15000) so bursts of edits become one commit — triggering CI
 (e.g. GitHub Actions) to rebuild and redeploy the compiled site. Only
 edited `src/` files are staged. Sync status is at
-`GET /svelteframe/api/live-registry`.
+`GET /svelteframe/api/live-registry`. If the checkout has no working
+upstream/credentials, the editor offers a setup walkthrough on first
+save: set the repository address, generate a dedicated SSH deploy
+key (stored in `data/ssh/`, git configured to use it), copy the
+public key into GitHub's Deploy keys page (linked, with write
+access), then test/publish from the same dialog.
 
 ## Integrating into an existing SvelteKit project
 
