@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 // Using a robust parser instead of the brittle vm module
 import { parse } from '@typescript-eslint/parser';
 import { generate } from 'astring';
+import { generateStableId as generateSegmentId } from '$routes/svelteframe/lib/server/stable-id';
 
 function getNodeText(node: any, source: string): string {
   if (!node || node.start === undefined || node.end === undefined) return '';
@@ -332,7 +333,52 @@ export const POST: RequestHandler = async ({ request }: any) => {
       return createHash('md5').update(input).digest('hex');
     }
 
-    function processNodes(nodes: any[]) {
+    // Annotate raw HTML with the same data-sp-id/data-sp-file markers
+    // the preprocessor injects into compiled components, using the
+    // analyze API's segment-ID scheme (wrapper chain + sibling index).
+    // HTML blocks are rendered via {@html} in the editor, so without
+    // these markers clicks inside them fall through to the editor's
+    // own wrapper element and resolve to a segment that does not
+    // exist in the structure sidebar.
+    function annotateNodeText(node: any, wrapperChain: any[], index: number): string {
+      const insertions: { pos: number; insert: string }[] = [];
+      const walk = (n: any, chain: any[], idx: number) => {
+        if (n.type === 'Element') {
+          const hasExisting = n.attributes?.some((a: any) => a.name === 'data-sp-id');
+          if (!hasExisting) {
+            const id = generateSegmentId(filePath, chain, idx, n.name);
+            insertions.push({
+              pos: n.start + 1 + n.name.length,
+              insert: ` data-sp-id="${id}" data-sp-file="${filePath}"`,
+            });
+          }
+          n.children?.forEach((child: any, i: number) => walk(child, [...chain, n], i));
+        } else if (
+          n.type === 'InlineComponent' ||
+          n.type === 'IfBlock' || n.type === 'EachBlock' ||
+          n.type === 'AwaitBlock' || n.type === 'KeyBlock' ||
+          n.type === 'SnippetBlock'
+        ) {
+          const nextChain = [...chain, n];
+          n.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
+          n.else?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
+          n.pending?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
+          n.then?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
+          n.catch?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
+        }
+      };
+      walk(node, wrapperChain, index);
+      let text = getNodeText(node, content);
+      insertions
+        .sort((a, b) => b.pos - a.pos)
+        .forEach(({ pos, insert }) => {
+          const rel = pos - node.start;
+          text = text.substring(0, rel) + insert + text.substring(rel);
+        });
+      return text;
+    }
+
+    function processNodes(nodes: any[], wrapperChain: any[] = []) {
       let currentHtmlBlock = '';
       // We need to track the start/end of the accumulated HTML block for stable IDs.
       // Ideally, we'd use the start of the first node and end of the last node in the block.
@@ -361,7 +407,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
         currentBlockEnd = -1;
       }
 
-      for (const node of nodes) {
+      for (const [nodeIndex, node] of nodes.entries()) {
         // Track start/end for HTML blocks
         if (node.type !== 'InlineComponent' && node.type !== 'Comment' && node.type !== 'Element') {
           // This logic needs refinement: 'Element' might NOT spit, so it might contribute to currentHtmlBlock.
@@ -451,7 +497,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
             } else {
               if (currentBlockStart === -1) currentBlockStart = node.start;
               currentBlockEnd = node.end;
-              currentHtmlBlock += getNodeText(node, content);
+              currentHtmlBlock += annotateNodeText(node, wrapperChain, nodeIndex);
             }
             break;
 
@@ -496,7 +542,15 @@ export const POST: RequestHandler = async ({ request }: any) => {
                 }
               }
 
-              const openingTag = tagText.substring(0, openingTagEndIndex);
+              let openingTag = tagText.substring(0, openingTagEndIndex);
+              if (!node.attributes?.some((a: any) => a.name === 'data-sp-id')) {
+                const segId = generateSegmentId(filePath, wrapperChain, nodeIndex, node.name);
+                const insertAt = 1 + node.name.length;
+                openingTag =
+                  openingTag.substring(0, insertAt) +
+                  ` data-sp-id="${segId}" data-sp-file="${filePath}"` +
+                  openingTag.substring(insertAt);
+              }
               // Closing tag
               const closingTag = `</${node.name}>`;
 
@@ -507,7 +561,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
                 isWrapper: true,
                 sourceFile: filePath
               });
-              processNodes(node.children || []);
+              processNodes(node.children || [], [...wrapperChain, node]);
               pushHtmlBlock();
               template.push({
                 id: generateStableId(filePath, 'wrapper_close', node.end - closingTag.length, node.end),
@@ -521,7 +575,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
               // and accumulate into the current HTML block just like Text/etc. nodes.
               if (currentBlockStart === -1) currentBlockStart = node.start;
               currentBlockEnd = node.end;
-              currentHtmlBlock += getNodeText(node, content);
+              currentHtmlBlock += annotateNodeText(node, wrapperChain, nodeIndex);
             }
             break;
 
@@ -544,7 +598,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
           default:
             if (currentBlockStart === -1) currentBlockStart = node.start;
             currentBlockEnd = node.end;
-            currentHtmlBlock += getNodeText(node, content);
+            currentHtmlBlock += annotateNodeText(node, wrapperChain, nodeIndex);
             break;
         }
       }

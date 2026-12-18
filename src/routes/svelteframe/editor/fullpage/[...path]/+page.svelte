@@ -374,6 +374,18 @@
 		const clickedId = markedEl.getAttribute('data-sp-id')!;
 		const sourceFile = markedEl.getAttribute('data-sp-file') || data.filePath;
 
+		// Never report the editor's own chrome as a selection: if the
+		// nearest marker belongs to this editor page itself (e.g. the
+		// html-block wrapper around raw {@html} content), there is no
+		// corresponding segment in the structure sidebar.
+		if (
+			sourceFile.startsWith('src/routes/svelteframe/editor/') &&
+			!markedEl.hasAttribute('data-sp-component')
+		) {
+			console.log('[FullPage] Ignoring click on editor-internal element');
+			return;
+		}
+
 		// Also find the nearest ComponentWrapper (data-sp-component) for context
 		const compEl = markedEl.closest('[data-sp-component]') as HTMLElement | null;
 		const parentId = compEl?.getAttribute('data-sp-id') || null;
