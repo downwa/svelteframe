@@ -16,3 +16,4 @@ data/
 # logs and editor files
 *.log
 .DS_Store
+*:Zone.Identifier
