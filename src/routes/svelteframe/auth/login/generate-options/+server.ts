@@ -12,7 +12,7 @@ import {
 import { env } from '$env/dynamic/private';
 import { debugLog } from '$routes/svelteframe/lib/debug';
 
-export async function POST({ request, cookies }) {
+export async function POST({ request, cookies, url }) {
   const { username } = await request.json();
 
   debugLog(`Generating login options for user: ${username}`);
@@ -47,7 +47,7 @@ export async function POST({ request, cookies }) {
 
   // Use @simplewebauthn/server's generateAuthenticationOptions
   const options = await generateAuthenticationOptions({
-    rpID: env.RPID || process.env.RPID,
+    rpID: env.RPID || process.env.RPID || url.hostname,
     allowCredentials: user.credentials.map((cred) => ({
       id: isoBase64URL.fromBuffer(cred.credentialID),
       type: 'public-key',

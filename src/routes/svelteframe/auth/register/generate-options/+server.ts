@@ -14,7 +14,7 @@ import { debugLog } from '$routes/svelteframe/lib/debug';
 
 const REGISTRATION_SESSION_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
-export async function POST({ request, cookies }) {
+export async function POST({ request, cookies, url }) {
   const ticketPayload = cookies.get('registration-ticket');
   if (!ticketPayload) {
     throw error(403, 'Missing registration ticket. Please verify your email again.');
@@ -73,7 +73,7 @@ export async function POST({ request, cookies }) {
 
   const options = await generateRegistrationOptions({
     rpName: env.RP_NAME || publicEnv.PUBLIC_APP_NAME || 'SvelteFrame',
-    rpID: env.RPID || process.env.RPID,
+    rpID: env.RPID || process.env.RPID || url.hostname,
     userID: Buffer.from(user.id, 'utf-8'),
     userName: finalDisplayName,
     userDisplayName: finalDisplayName,

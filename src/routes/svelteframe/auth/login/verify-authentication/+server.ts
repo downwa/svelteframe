@@ -16,7 +16,7 @@ import {
   debugError,
 } from '$routes/svelteframe/lib/debug';
 
-export async function POST({ request, cookies }) {
+export async function POST({ request, cookies, url }) {
   const { username, data: assertionResponse, purpose } = await request.json();
 
   const user = await getUserByUsername(username);
@@ -54,8 +54,8 @@ export async function POST({ request, cookies }) {
     const verificationInputs = {
       response: assertionResponse,
       expectedChallenge: base64URLChallenge,
-      expectedOrigin: env.ORIGIN || process.env.ORIGIN,
-      expectedRPID: env.RPID || process.env.RPID,
+      expectedOrigin: env.ORIGIN || process.env.ORIGIN || url.origin,
+      expectedRPID: env.RPID || process.env.RPID || url.hostname,
       credential: {
         id: authenticator.credentialID,
         publicKey: authenticator.credentialPublicKey,

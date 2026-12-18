@@ -11,7 +11,7 @@ import {
 import { saveKeyWrapper } from '$routes/svelteframe/lib/server/key-wrappers';
 import { debugLog, debugError } from '$routes/svelteframe/lib/debug';
 
-export async function POST({ request, cookies }) {
+export async function POST({ request, cookies, url }) {
   debugLog('Received request at /verify-registration endpoint.');
   try {
     const payload = await request.json();
@@ -57,8 +57,8 @@ export async function POST({ request, cookies }) {
     const verification = await verifyRegistrationResponse({
       response: attestationResponse,
       expectedChallenge: base64URLChallenge,
-      expectedOrigin: env.ORIGIN || process.env.ORIGIN,
-      expectedRPID: env.RPID || process.env.RPID,
+      expectedOrigin: env.ORIGIN || process.env.ORIGIN || url.origin,
+      expectedRPID: env.RPID || process.env.RPID || url.hostname,
       requireUserVerification: true,
       // extensions: ['prf'], // Not a valid property for verifyRegistrationResponse
     });
