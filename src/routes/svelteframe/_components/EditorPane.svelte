@@ -65,6 +65,8 @@
 
 	// Editor State
 	let activeFloatingContent = '';
+	let canPrevSegment = false;
+	let canNextSegment = false;
 	let activeSegment: any = null;
 	let activeRect: DOMRect | null = null;
 	let isEditingContent = false; // True if FloatingCKEditor is open
@@ -352,8 +354,26 @@
 			);
 		}
 
+		canPrevSegment = !!sidebarRef?.getAdjacentEditableSegment?.(segment.id, -1);
+		canNextSegment = !!sidebarRef?.getAdjacentEditableSegment?.(segment.id, 1);
+
 		isEditingContent = true;
 		// Rect is already set by handleTargetClick if we clicked component.
+	}
+
+	async function handleNavigateSegment(event: CustomEvent) {
+		if (!activeSegment || !sidebarRef) return;
+		const adjacent = sidebarRef.getAdjacentEditableSegment(
+			activeSegment.id,
+			event.detail.direction
+		);
+		if (!adjacent) return;
+		// highlightSegment auto-dispatches 'edit' for HTML segments,
+		// which routes through handleSegmentEdit and swaps the content.
+		await sidebarRef.highlightSegment(
+			adjacent.segment.sourceFile || selectedComponentPath,
+			adjacent.segment.id
+		);
 	}
 
 	function handleEditComponent(event: CustomEvent) {
@@ -1019,7 +1039,10 @@
 				bind:visible={isEditingContent}
 				content={activeFloatingContent}
 				zIndex={zContent}
+				canPrev={canPrevSegment}
+				canNext={canNextSegment}
 				on:save={handleCKEditorSave}
+				on:navigate={handleNavigateSegment}
 				on:cancel={() => (isEditingContent = false)}
 				on:focus={() => bringToFront('content')}
 			/>

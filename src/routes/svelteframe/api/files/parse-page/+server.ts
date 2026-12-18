@@ -352,14 +352,14 @@ export const POST: RequestHandler = async ({ request }: any) => {
               insert: ` data-sp-id="${id}" data-sp-file="${filePath}"`,
             });
           }
-          n.children?.forEach((child: any, i: number) => walk(child, [...chain, n], i));
+          n.children?.forEach((child: any, i: number) => walk(child, [...chain, { node: n, index: idx }], i));
         } else if (
           n.type === 'InlineComponent' ||
           n.type === 'IfBlock' || n.type === 'EachBlock' ||
           n.type === 'AwaitBlock' || n.type === 'KeyBlock' ||
           n.type === 'SnippetBlock'
         ) {
-          const nextChain = [...chain, n];
+          const nextChain = [...chain, { node: n, index: idx }];
           n.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
           n.else?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
           n.pending?.children?.forEach((child: any, i: number) => walk(child, nextChain, i));
@@ -561,7 +561,7 @@ export const POST: RequestHandler = async ({ request }: any) => {
                 isWrapper: true,
                 sourceFile: filePath
               });
-              processNodes(node.children || [], [...wrapperChain, node]);
+              processNodes(node.children || [], [...wrapperChain, { node, index: nodeIndex }]);
               pushHtmlBlock();
               template.push({
                 id: generateStableId(filePath, 'wrapper_close', node.end - closingTag.length, node.end),

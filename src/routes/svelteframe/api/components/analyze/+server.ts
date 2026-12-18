@@ -226,7 +226,7 @@ async function analyzeFile(
 
                 // Also process slot content (children in current file)
                 if (node.children && node.children.length > 0) {
-                    const slotChildren = await processNodes(node.children, depth + 1, [...wrapperChain, node]);
+                    const slotChildren = await processNodes(node.children, depth + 1, [...wrapperChain, { node, index }]);
                     // For components: resolved children come first, then slot content
                     if (isComponent && children.length > 0) {
                         segment.slotChildren = slotChildren; // Keep separately
@@ -269,7 +269,7 @@ async function analyzeFile(
                 };
 
                 const logicChildren: any[] = [];
-                const nextChain = [...wrapperChain, node];
+                const nextChain = [...wrapperChain, { node, index }];
 
                 if (node.children) {
                     logicChildren.push(...await processNodes(node.children, depth + 1, nextChain));

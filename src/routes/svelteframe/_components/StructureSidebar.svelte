@@ -47,7 +47,10 @@
 
 				segments = formatSegments(data.segments);
 
-				if (path.includes('+page.svelte') && hasFooter) {
+				const pageHasFooter = segments.some(
+					(s) => s.type === 'component' && s.tagName === 'Footer'
+				);
+				if (path.includes('+page.svelte') && hasFooter && !pageHasFooter) {
 					// Manually fetch footer structure so its children are populated
 					const footerPath = 'src/lib/components/Footer.svelte';
 					try {
@@ -155,6 +158,43 @@
 		}
 		return null;
 	};
+
+	/**
+	 * Previous/next editable HTML segment ("paragraph") in document
+	 * order within the same source file as the current segment.
+	 * Returns { segment, parentId } or null at either end.
+	 */
+	export function getAdjacentEditableSegment(segmentId: string, direction: 1 | -1) {
+		const flat: { segment: any; parentId: string | null }[] = [];
+		const walk = (list: any[], parentId: string | null) => {
+			for (const seg of list) {
+				flat.push({ segment: seg, parentId });
+				if (seg.children) {
+					const isComp =
+						seg.type === 'component' ||
+						(seg.type === 'logic' && seg.subtype === 'InlineComponent') ||
+						seg.tagName === 'Footer';
+					walk(seg.children, isComp ? seg.id : parentId);
+				}
+			}
+		};
+		walk(segments, null);
+
+		const current = flat.find((e) => e.segment.id === segmentId);
+		if (!current) return null;
+		const editable = flat.filter(
+			(e) =>
+				e.segment.type === 'html' &&
+				e.segment.subtype !== 'text' &&
+				!e.segment.hidden &&
+				!e.segment.isWrapper &&
+				e.segment.sourceFile === current.segment.sourceFile &&
+				(e.segment.content || '').trim().length > 0
+		);
+		const idx = editable.findIndex((e) => e.segment.id === segmentId);
+		if (idx === -1) return null;
+		return editable[idx + direction] || null;
+	}
 
 	export async function highlightSegment(componentPath: string, segmentId: string) {
 		if (loading) {

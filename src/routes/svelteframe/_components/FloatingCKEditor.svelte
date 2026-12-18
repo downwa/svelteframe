@@ -6,6 +6,8 @@
 	export let content = '';
 	export let visible = false;
 	export let zIndex = 2000;
+	export let canPrev = false;
+	export let canNext = false;
 
 	const dispatch = createEventDispatcher();
 
@@ -111,6 +113,16 @@
 		dispatch('cancel');
 	}
 
+	async function navigate(direction: 1 | -1) {
+		if (hasInteracted && isMeaningfullyDifferent(localContent, initialContent)) {
+			if (!confirm('You have unsaved changes. Discard them?')) {
+				return;
+			}
+		}
+		cleanup();
+		dispatch('navigate', { direction });
+	}
+
 	function cleanup() {
 		initialContent = '';
 		localContent = '';
@@ -133,6 +145,18 @@
 				<ManualCKEditor bind:data={localContent} on:change={handleContentChange} height="100%" />
 			</div>
 			<div class="ck-footer">
+				<button
+					class="btn nav"
+					title="Previous paragraph"
+					disabled={!canPrev}
+					on:click={() => navigate(-1)}>&larr;</button
+				>
+				<button
+					class="btn nav"
+					title="Next paragraph"
+					disabled={!canNext}
+					on:click={() => navigate(1)}>&rarr;</button
+				>
 				<button class="btn cancel" on:click={cancel}>Cancel</button>
 				<button class="btn save" on:click={save}>Save</button>
 			</div>
@@ -214,5 +238,20 @@
 
 	.cancel:hover {
 		background: #5a6268;
+	}
+
+	.nav {
+		background: #e9ecef;
+		color: #333;
+		padding: 8px 14px;
+	}
+
+	.nav:hover:not(:disabled) {
+		background: #dde2e6;
+	}
+
+	.nav:disabled {
+		opacity: 0.4;
+		cursor: default;
 	}
 </style>

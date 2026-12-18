@@ -43,7 +43,11 @@ function getWrapperSig(node: any): string {
 }
 
 function makeStableId(filePath: string, wrapperChain: any[], siblingIndex: number, discriminator = ''): string {
-    const chainSig = wrapperChain.map((n: any) => typeof n === 'string' ? n : getWrapperSig(n)).join('|');
+    const chainSig = wrapperChain.map((entry: any) => {
+        if (typeof entry === 'string') return entry;
+        if (entry && entry.node) return `${getWrapperSig(entry.node)}@${entry.index}`;
+        return getWrapperSig(entry);
+    }).join('|');
     const input = `${filePath}::${chainSig}::${siblingIndex}::${discriminator}`;
     return createHash('md5').update(input).digest('hex');
 }
@@ -119,7 +123,7 @@ export function svelteframePreprocess(opts?: { enabled?: boolean }) {
 
                         // Recurse into children
                         if (node.children) {
-                            walkNodes(node.children, [...wrapperChain, node]);
+                            walkNodes(node.children, [...wrapperChain, { node, index }]);
                         }
                     } else if (node.type === 'InlineComponent') {
                         // Components: We can't add attributes that will be passed through to DOM
@@ -127,13 +131,13 @@ export function svelteframePreprocess(opts?: { enabled?: boolean }) {
                         // But we CAN generate the ID for index consistency.
                         // Recurse into children (slot content)
                         if (node.children) {
-                            walkNodes(node.children, [...wrapperChain, node]);
+                            walkNodes(node.children, [...wrapperChain, { node, index }]);
                         }
                     } else if (node.type === 'IfBlock' || node.type === 'EachBlock' ||
                         node.type === 'AwaitBlock' || node.type === 'KeyBlock' ||
                         node.type === 'SnippetBlock') {
                         // Logic blocks: not DOM elements, just recurse into children
-                        const nextChain = [...wrapperChain, node];
+                        const nextChain = [...wrapperChain, { node, index }];
                         if (node.children) {
                             walkNodes(node.children, nextChain);
                         }

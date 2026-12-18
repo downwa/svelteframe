@@ -59,9 +59,14 @@ export function getWrapperSignature(node: any): string {
  * @returns 32-character hex MD5 hash
  */
 export function generateStableId(filePath: string, wrapperChain: any[], siblingIndex: number, discriminator = ''): string {
-    const chainSignature = wrapperChain.map(node => {
-        if (typeof node === 'string') return node; // Already a string signature
-        return getWrapperSignature(node);
+    // Chain entries are { node, index } so repeated subtrees (e.g. the
+    // h2 inside each of several sibling <a class="card"> elements) get
+    // distinct IDs; tag names alone collide. Plain nodes/strings are
+    // still accepted for compatibility.
+    const chainSignature = wrapperChain.map(entry => {
+        if (typeof entry === 'string') return entry; // Already a string signature
+        if (entry && entry.node) return `${getWrapperSignature(entry.node)}@${entry.index}`;
+        return getWrapperSignature(entry);
     }).join('|');
 
     const input = `${filePath}::${chainSignature}::${siblingIndex}::${discriminator}`;
