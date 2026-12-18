@@ -16,8 +16,14 @@ function getNodeText(node: any, source: string): string {
   return source.substring(node.start, node.end);
 }
 
-// Helper to convert an ESTree node back to a JS object/value
-function nodeToValue(node: any): any {
+// Helper to convert an ESTree node back to a JS object/value.
+// `scope` holds values already resolved from earlier imports and const
+// declarations in the same script (asset-import URLs, literal consts),
+// so identifiers referencing them resolve instead of leaking through
+// as literal "{name}" strings in the editor preview (e.g. the stock
+// home page's heroSlides referencing imported .webp files and an
+// appName const).
+function nodeToValue(node: any, scope: Record<string, any> = {}): any {
   if (!node) return null;
   switch (node.type) {
     case 'Literal':
@@ -27,14 +33,39 @@ function nodeToValue(node: any): any {
       for (const prop of node.properties) {
         if (prop.type === 'Property') {
           const key = prop.key.name || prop.key.value;
-          obj[key] = nodeToValue(prop.value);
+          obj[key] = nodeToValue(prop.value, scope);
         }
       }
       return obj;
     case 'ArrayExpression':
-      return node.elements.map(nodeToValue);
+      return node.elements.map((el: any) => nodeToValue(el, scope));
     case 'Identifier':
-      return `{${node.name}}`; // We can't easily resolve local identifiers without a full scope analysis
+      if (node.name === 'undefined') return undefined;
+      return node.name in scope ? scope[node.name] : `{${node.name}}`;
+    case 'LogicalExpression': {
+      const left = nodeToValue(node.left, scope);
+      if (node.operator === '||') return left || nodeToValue(node.right, scope);
+      if (node.operator === '&&') return left && nodeToValue(node.right, scope);
+      if (node.operator === '??') return left ?? nodeToValue(node.right, scope);
+      return null;
+    }
+    case 'ChainExpression':
+      return nodeToValue(node.expression, scope);
+    case 'MemberExpression':
+      // e.g. env?.PUBLIC_APP_NAME — runtime env is not available to the
+      // parser, so treat as unset and let || / ?? fallbacks apply.
+      return undefined;
+    case 'TemplateLiteral': {
+      let out = '';
+      node.quasis.forEach((quasi: any, i: number) => {
+        out += quasi.value.cooked ?? quasi.value.raw;
+        if (i < node.expressions.length) {
+          const v = nodeToValue(node.expressions[i], scope);
+          out += v === undefined || v === null ? '' : String(v);
+        }
+      });
+      return out;
+    }
     default:
       // Fallback for complex expressions we can't evaluate to a literal
       // This will return the code as a string.
@@ -173,6 +204,11 @@ export const POST: RequestHandler = async ({ request }: any) => {
 
       const managedIndices: { start: number; end: number }[] = [];
 
+      // Values resolvable while walking the script in source order:
+      // asset imports (as Vite dev URLs) and earlier const declarations.
+      const scope: Record<string, any> = {};
+      const assetExt = /\.(webp|png|jpe?g|gif|svg|avif|ico)$/i;
+
       walk(scriptAst as any, {
         enter(node: any, parent: any) {
           if (node.type === 'ImportDeclaration') {
@@ -185,6 +221,15 @@ export const POST: RequestHandler = async ({ request }: any) => {
               source: node.source.value,
               kind: node.importKind || 'value',
             });
+            if (assetExt.test(node.source.value)) {
+              let assetPath = node.source.value
+                .replace(/^\$lib\//, 'src/lib/')
+                .replace(/^\$routes\//, 'src/routes/');
+              if (assetPath.startsWith('./') || assetPath.startsWith('../')) {
+                assetPath = join(dirname(filePath), assetPath).replace(/\\/g, '/');
+              }
+              for (const spec of specifiers) scope[spec.name] = '/' + assetPath;
+            }
             managedIndices.push({ start: node.range[0], end: node.range[1] });
           } else if (
             node.type === 'VariableDeclaration' &&
@@ -202,7 +247,8 @@ export const POST: RequestHandler = async ({ request }: any) => {
                   ).replace(/^:\s*/, '').trim()
                   : '';
 
-                const valueObject = nodeToValue(declaration.init);
+                const valueObject = nodeToValue(declaration.init, scope);
+                scope[name] = valueObject;
                 const valueJsonString = JSON.stringify(valueObject, null, 2);
 
                 // Detect number type
@@ -231,7 +277,8 @@ export const POST: RequestHandler = async ({ request }: any) => {
             for (const declaration of node.declarations) {
               if (declaration.id.type === 'Identifier') {
                 const name = declaration.id.name;
-                const valueObject = nodeToValue(declaration.init);
+                const valueObject = nodeToValue(declaration.init, scope);
+                scope[name] = valueObject;
                 props.push({
                   name,
                   value: JSON.stringify(valueObject, null, 2),

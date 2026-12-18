@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
+	// Stock stencil art shipped with SvelteFrame (original artwork,
+	// no license required); host sites can swap in their own.
+	import stencilMountains from '../lib/assets/images/stencil-mountains.svg';
+	import stencilPines from '../lib/assets/images/stencil-pines.svg';
+	import stencilWaves from '../lib/assets/images/stencil-waves.svg';
 
 	// State to control the visibility of the accessibility modal
 	let showAccessibilityModal = false;
@@ -50,7 +55,9 @@
 					<!-- Updated grid layout for stencils -->
 					<div class="stencil-art_grid-three-wide">
 						<span><!-- left margin --></span>
-						(Include e.g. three stencil art images here)
+						<img class="stencil-art_img" src={stencilMountains} alt="" aria-hidden="true" />
+						<img class="stencil-art_img" src={stencilPines} alt="" aria-hidden="true" />
+						<img class="stencil-art_img" src={stencilWaves} alt="" aria-hidden="true" />
 						<span><!-- right margin (implicit) --></span>
 					</div>
 				</div>
@@ -317,6 +324,13 @@
 		gap: 0rem; /* Removed gap, spacing controlled by columns */
 		justify-items: center;
 		align-items: center;
+	}
+
+	.stencil-art_img {
+		width: 100%;
+		max-width: 220px;
+		height: auto;
+		display: block;
 	}
 
 	/* Responsive stencil grid for mobile */

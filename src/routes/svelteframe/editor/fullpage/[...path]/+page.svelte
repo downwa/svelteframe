@@ -5,6 +5,18 @@
 	import ComponentWrapper from './ComponentWrapper.svelte';
 
 	let FooterComponent: any = null;
+	// True when the page being edited already renders its own <Footer />,
+	// in which case the manually appended global footer below would
+	// duplicate it (the stock home page does this).
+	let pageHasFooter = false;
+
+	function blockTreeHasFooter(blocks: any[]): boolean {
+		return (blocks || []).some(
+			(b) =>
+				(b.type === 'component' && (b.name === 'Footer' || b.tagName === 'Footer')) ||
+				blockTreeHasFooter(b.children || [])
+		);
+	}
 
 	export let data;
 
@@ -21,23 +33,30 @@
 
 	async function loadComponent(importPath: string) {
 		try {
-			// Convert $lib or src/lib to absolute path for dynamic import
-			let cleanPath = importPath.replace(/^\$lib\//, 'src/lib/');
+			// Resolve the project's import aliases to filesystem paths for
+			// dynamic import: $lib is SvelteKit's built-in alias for
+			// src/lib, and $routes is defined in svelte.config.js as
+			// src/routes. Without the $routes case, pages importing
+			// components via $routes/... (e.g. the stock home page's
+			// _pubcomponents) 404 here and render as "Missing: <Name>".
+			let cleanPath = importPath
+				.replace(/^\$lib\//, 'src/lib/')
+				.replace(/^\$routes\//, 'src/routes/');
 
-			// Handle relative imports
+			// Handle relative imports, including multiple ../ levels
 			if (importPath.startsWith('./') || importPath.startsWith('../')) {
-				const currentDir = data.filePath.substring(0, data.filePath.lastIndexOf('/'));
-				if (importPath.startsWith('./')) {
-					cleanPath = currentDir + '/' + importPath.substring(2);
-				} else if (importPath.startsWith('../')) {
-					const segments = currentDir.split('/');
-					segments.pop(); // Go up one level
-					cleanPath = segments.join('/') + '/' + importPath.substring(3);
+				const segments = data.filePath
+					.substring(0, data.filePath.lastIndexOf('/'))
+					.split('/');
+				for (const part of importPath.split('/')) {
+					if (part === '..') segments.pop();
+					else if (part !== '.' && part !== '') segments.push(part);
 				}
+				cleanPath = segments.join('/');
 			}
 
 			if (!cleanPath.startsWith('/')) cleanPath = '/' + cleanPath;
-			cleanPath = cleanPath.replace('//', '/');
+			cleanPath = cleanPath.replace(/\/{2,}/g, '/');
 
 			const module = await import(/* @vite-ignore */ cleanPath);
 			return module.default;
@@ -99,14 +118,16 @@
 			}
 
 			components = parsedData.template || [];
+			pageHasFooter = blockTreeHasFooter(components);
 		} catch (e: any) {
 			errorMsg = e.message;
 		} finally {
 			isLoading = false;
 		}
 
-		// Dynamically load Footer if it exists
-		try {
+		// Dynamically load Footer if it exists and the page does not
+		// already render its own
+		if (!pageHasFooter) try {
 			const footerPath = '/src/lib/components/Footer.svelte';
 			const mod = await import(/* @vite-ignore */ footerPath);
 			FooterComponent = mod.default;
@@ -520,7 +541,7 @@
             Manually add Footer for editing since we hid the Layout footer.
             We use a fixed ID for the global footer to allow state persistence if we implement global state saving later.
         -->
-		{#if FooterComponent}
+		{#if FooterComponent && !pageHasFooter}
 			<ComponentWrapper path="src/lib/components/Footer.svelte" id="global-footer" name="Footer">
 				<svelte:component this={FooterComponent} />
 			</ComponentWrapper>

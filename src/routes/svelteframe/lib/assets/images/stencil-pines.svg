@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" role="img" aria-label="Pine trees stencil">
+  <!-- Original stencil artwork for SvelteFrame; no license required. -->
+  <g fill="#64748b" opacity="0.85">
+    <path d="M52 14 L76 58 L63 58 L84 92 L20 92 L41 58 L28 58 Z"/>
+    <rect x="47" y="92" width="10" height="16"/>
+    <path d="M120 4 L150 56 L134 56 L160 96 L80 96 L106 56 L90 56 Z"/>
+    <rect x="114" y="96" width="12" height="14"/>
+    <path d="M188 14 L212 58 L199 58 L220 92 L156 92 L177 58 L164 58 Z"/>
+    <rect x="183" y="92" width="10" height="16"/>
+    <rect x="8" y="108" width="224" height="5"/>
+  </g>
+</svg>

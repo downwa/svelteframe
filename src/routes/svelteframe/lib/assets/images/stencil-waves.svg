@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" role="img" aria-label="Sun over waves stencil">
+  <!-- Original stencil artwork for SvelteFrame; no license required. -->
+  <circle cx="120" cy="42" r="24" fill="#64748b" opacity="0.55"/>
+  <g fill="none" stroke="#64748b" stroke-width="9" stroke-linecap="round" opacity="0.85">
+    <path d="M14 78 Q44 58 74 78 T134 78 T194 78 T254 78"/>
+    <path d="M-16 102 Q14 82 44 102 T104 102 T164 102 T224 102"/>
+  </g>
+</svg>

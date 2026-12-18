@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { env } from '$env/dynamic/public';
-	import HeroStatic from '$routes/svelteframe/_pubcomponents/HeroStatic.svelte';
-	import Footer from '$routes/svelteframe/_pubcomponents/Footer.svelte';
+	// Import through the host-editable wrappers in $lib/components
+	// (which delegate to SvelteFrame's generic _pubcomponents), the
+	// same pattern host sites use, so the editor edits the host copy.
+	import HeroStatic from '$lib/components/HeroStatic.svelte';
+	import Footer from '$lib/components/Footer.svelte';
 	import heroImg from '$routes/svelteframe/lib/assets/images/portal-header.webp';
 	import heroImg2000 from '$routes/svelteframe/lib/assets/images/portal-header-p-2000.webp';
 	import heroImg1600 from '$routes/svelteframe/lib/assets/images/portal-header-p-1600.webp';
@@ -21,7 +24,7 @@
 				{ src: heroImg800, minWidth: 600 },
 				{ src: heroImg500, minWidth: 0 }
 			],
-			bgImageAlt: 'Abstract blue gradient',
+			bgImageAlt: 'Mountain lake at dawn with pine forest',
 			headingPhrase: appName,
 			subText: 'A SvelteKit site framework with a built-in visual editor, user portal, and ACL-based access control.'
 		}

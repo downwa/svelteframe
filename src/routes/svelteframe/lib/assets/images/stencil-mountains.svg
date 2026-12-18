@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" role="img" aria-label="Mountain peaks stencil">
+  <!-- Original stencil artwork for SvelteFrame; no license required. -->
+  <circle cx="188" cy="30" r="15" fill="#64748b" opacity="0.55"/>
+  <path fill="#64748b" opacity="0.85" d="M8 108 L72 34 L104 72 L132 40 L184 92 L204 70 L232 108 Z"/>
+  <path fill="#f2f2f2" d="M72 34 L86 50 L77 54 L70 47 L61 53 Z M132 40 L144 54 L136 58 L129 51 L121 56 Z"/>
+  <rect x="8" y="108" width="224" height="5" fill="#64748b" opacity="0.85"/>
+</svg>
