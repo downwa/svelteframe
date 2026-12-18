@@ -6,7 +6,7 @@ import crypto from 'crypto';
 const CONFIRMATION_FILE = '0-SvelteFrame-Admin.confirm';
 const CONFIG_FLAG_FILE = '.svelteframe-configured';
 
-export const load: PageServerLoad = (async ({ cookies }) => {
+export const load: PageServerLoad = (async ({ cookies, url }) => {
   // Check if session cookie exists
   const session = cookies.get('svelteframe_setup_session');
   let key = '';
@@ -58,6 +58,12 @@ export const load: PageServerLoad = (async ({ cookies }) => {
     env,
     isAuthenticated,
     isConfigured,
-    projectRoot: process.cwd()
+    projectRoot: process.cwd(),
+    // The address this wizard was actually reached at, so the client can
+    // seed ORIGIN/RPID defaults from it without mutating its config
+    // object after mount (see the note in +page.svelte onMount).
+    requestOrigin: url.origin,
+    requestHostname: url.hostname,
+    requestPort: url.port || (url.protocol === 'https:' ? '443' : '80')
   };
 }) satisfies PageServerLoad;

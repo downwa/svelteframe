@@ -197,14 +197,41 @@
 		if (isLocalAuth && !isConfigured) {
 			showStatus('Authentication successful.', 5000);
 		}
-		// Prefill passkey origin/RPID from the address this wizard was
-		// actually reached at, so a fresh install works on any host/port.
-		if (!data.env?.ORIGIN) config.ORIGIN = window.location.origin;
-		if (!data.env?.RPID) config.RPID = window.location.hostname;
-		if (!data.env?.ORIGINPORT)
-			config.ORIGINPORT =
-				window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
-		if (!data.env?.PUBLIC_SITE_URL) config.PUBLIC_SITE_URL = window.location.origin;
+		// If the dev server restarted after save, Vite's HMR client
+		// reloads this page before handleSave's own reconnect wait can
+		// navigate to passkey creation, losing the in-memory passkey
+		// URL. handleSave therefore stashes the target in
+		// sessionStorage first; honor it here (briefly) so the reload
+		// still lands the operator on passkey creation.
+		try {
+			const raw = sessionStorage.getItem('svelteframe-setup-target');
+			if (raw) {
+				const { target, ts } = JSON.parse(raw);
+				if (isConfigured && target && Date.now() - ts < 10 * 60 * 1000) {
+					adminPasskeyUrl = target;
+					showStatus('Configuration saved! Taking you to create your admin passkey...', 0);
+					waitForServer().then((ready) => {
+						if (ready) {
+							sessionStorage.removeItem('svelteframe-setup-target');
+							window.location.href = target;
+						}
+					});
+				} else if (Date.now() - ts >= 10 * 60 * 1000) {
+					sessionStorage.removeItem('svelteframe-setup-target');
+				}
+			}
+		} catch (_) {
+			/* sessionStorage unavailable; the success step still shows */
+		}
+		// NOTE: do not mutate `config` properties here (or anywhere after
+		// mount). Once the section fields have rendered, assigning a
+		// config property synchronously flushes a stale each-block effect
+		// from a previously shown section and throws
+		// "ReferenceError: field is not defined" — which is exactly how
+		// Apply & Continue used to die before the save POST was even
+		// built. Passkey origin/RPID defaults are seeded in the config
+		// initializer below from the request origin the server saw, and
+		// handleSave sends a payload copy instead of mutating config.
 	});
 	let isLoading = false;
 
@@ -223,11 +250,11 @@
 	let config: Record<string, string> = {
 		ADMINUSER: data.env?.ADMINUSER || '',
 		ADMIN_DISPLAY_NAME: data.env?.ADMIN_DISPLAY_NAME || '',
-		RPID: data.env?.RPID || 'localhost',
-		ORIGINPORT: data.env?.ORIGINPORT || '5173',
-		ORIGIN: data.env?.ORIGIN || 'http://localhost:5173',
+		RPID: data.env?.RPID || data.requestHostname || 'localhost',
+		ORIGINPORT: data.env?.ORIGINPORT || data.requestPort || '5173',
+		ORIGIN: data.env?.ORIGIN || data.requestOrigin || 'http://localhost:5173',
 		PUBLIC_SITE_NAME: data.env?.PUBLIC_SITE_NAME || 'SvelteFrame Site',
-		PUBLIC_SITE_URL: data.env?.PUBLIC_SITE_URL || 'http://localhost:5173',
+		PUBLIC_SITE_URL: data.env?.PUBLIC_SITE_URL || data.requestOrigin || 'http://localhost:5173',
 
 		// Mail
 		MAIL_SERVER: data.env?.MAIL_SERVER || 'smtp.office365.com',
@@ -275,14 +302,17 @@
 		console.log('[Setup UI] Starting verification handleAuth...');
 
 		isLoading = true;
-		status = '';
-		const formData = new FormData();
-		formData.append('action', 'auth');
-		formData.append('file', confirmationFile);
+		showStatus('', 0);
+		const makeFormData = () => {
+			const formData = new FormData();
+			formData.append('action', 'auth');
+			formData.append('file', confirmationFile as File);
+			return formData;
+		};
 
 		try {
 			console.log('[Setup UI] Sending POST to /svelteframe/setup/confirm...');
-			const { res, result } = await postSetupForm(formData);
+			const { res, result } = await postSetupForm(makeFormData);
 			console.log('[Setup UI] Server response status:', res.status);
 						console.log('[Setup UI] Server response body:', result);
 
@@ -296,7 +326,7 @@
 			}
 		} catch (e) {
 			console.error('[Setup UI] Network or parsing error:', e);
-			status = 'Error connecting to server.';
+			showStatus('Error connecting to server.', 0);
 		} finally {
 			isLoading = false;
 		}
@@ -304,23 +334,32 @@
 
 	// Helper to wait for a dev-server restart. Restarts are triggered by
 	// the .env write after save and by the file writes during integration
-	// apply (Vite restarts on config/route changes). Any HTTP response
-	// means the server is back; network errors and hangs mean keep waiting.
-	async function waitForServer(url: string, maxAttempts = 40) {
+	// apply (Vite restarts on config/route changes). Poll the setup
+	// endpoint's tiny GET ping (and drain its body) many times over
+	// about a minute: a single retry is not enough, since a restart can
+	// take several seconds and the first polls land while the server is
+	// still down or half-reloaded. Do not HEAD the setup page for this:
+	// its HTML response declares a 40+ KB content-length that Chromium
+	// aborts mid-body (ERR_ABORTED), so the poll looked like a failure
+	// even when the server was up.
+	async function waitForServer(maxAttempts = 60) {
 		for (let i = 0; i < maxAttempts; i++) {
 			try {
 				const ctrl = new AbortController();
 				const timer = setTimeout(() => ctrl.abort(), 3000);
-				const res = await fetch(url + '?t=' + Date.now(), {
-					method: 'HEAD',
+				const res = await fetch('/svelteframe/setup/confirm?ping=' + Date.now(), {
+					method: 'GET',
+					cache: 'no-store',
 					signal: ctrl.signal
 				});
 				clearTimeout(timer);
-				if (res) return true;
+				await res.text().catch(() => '');
+				if (res.ok) return true;
+				console.log(`[Setup UI] Server ping HTTP ${res.status}, retrying...`);
 			} catch (e) {
 				console.log('[Setup UI] Server unreachable (restarting?), retrying...');
 			}
-			await new Promise((r) => setTimeout(r, 1500));
+			await new Promise((r) => setTimeout(r, 1000));
 		}
 		return false;
 	}
@@ -337,16 +376,20 @@
 	// re-copies the same files, save rewrites the same config and
 	// re-issues the passkey ticket.
 	async function postSetupForm(
-		formData: FormData
+		makeFormData: () => FormData
 	): Promise<{ res: Response; result: any }> {
 		let lastError: any = null;
 		for (let attempt = 1; attempt <= 8; attempt++) {
 			try {
 				const ctrl = new AbortController();
-				const timer = setTimeout(() => ctrl.abort(), 15000);
+				const timer = setTimeout(() => ctrl.abort(), 10000);
 				const res = await fetch('/svelteframe/setup/confirm', {
 					method: 'POST',
-					body: formData,
+					// Fresh FormData per attempt: reusing a body whose
+					// previous attempt was aborted mid-restart is not
+					// reliable across browsers.
+					body: makeFormData(),
+					cache: 'no-store',
 					signal: ctrl.signal
 				});
 				clearTimeout(timer);
@@ -373,8 +416,8 @@
 				lastError = e;
 				console.warn(`[Setup UI] POST attempt ${attempt} failed (server restarting?)`, e);
 			}
-			status = 'Server is restarting — waiting for it to come back...';
-			const ready = await waitForServer('/svelteframe/setup');
+			showStatus('Server is restarting — waiting for it to come back...', 0);
+			const ready = await waitForServer();
 			if (!ready) break;
 		}
 		throw lastError || new Error('Server unreachable');
@@ -408,57 +451,89 @@
 
 	async function sendTestEmail() {
 		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'test-email');
-		formData.append('SVELTEFRAME_EMAIL_MODE', emailMethod === 'console' ? 'console' : '');
-		for (const [key, value] of Object.entries(config)) {
-			formData.append(key, value);
-		}
+		const makeFormData = () => {
+			const formData = new FormData();
+			formData.append('action', 'test-email');
+			formData.append('SVELTEFRAME_EMAIL_MODE', emailMethod === 'console' ? 'console' : '');
+			for (const [key, value] of Object.entries(config)) {
+				formData.append(key, value);
+			}
+			return formData;
+		};
 		try {
-			const { res, result } = await postSetupForm(formData);
-						status = result.message || (res.ok ? 'Test email sent.' : 'Test email failed.');
+			const { res, result } = await postSetupForm(makeFormData);
+			showStatus(result.message || (res.ok ? 'Test email sent.' : 'Test email failed.'), 0);
 		} catch (e) {
-			status = 'Error connecting to server while sending the test email.';
+			showStatus('Error connecting to server while sending the test email.', 0);
 		} finally {
 			isLoading = false;
 		}
 	}
 
 	async function handleSave() {
-		const validationError = validateSetup();
-		if (validationError) {
-			status = validationError;
-			return;
-		}
-		config.SVELTEFRAME_EMAIL_MODE = emailMethod === 'console' ? 'console' : '';
 		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'save');
-		for (const [key, value] of Object.entries(config)) {
-			formData.append(key, value);
-		}
-
 		try {
-			const { res, result } = await postSetupForm(formData);
-						if (res.ok) {
+			const validationError = validateSetup();
+			if (validationError) {
+				showStatus(validationError, 0);
+				return;
+			}
+			// Send a payload copy; never mutate `config` itself here.
+			// Assigning config.SVELTEFRAME_EMAIL_MODE after the section
+			// fields have rendered throws "field is not defined" from a
+			// stale each-block effect (see onMount note), which killed
+			// Apply & Continue before the save POST was even built.
+			const payload = {
+				...config,
+				SVELTEFRAME_EMAIL_MODE: emailMethod === 'console' ? 'console' : ''
+			};
+			const makeFormData = () => {
+				const formData = new FormData();
+				formData.append('action', 'save');
+				for (const [key, value] of Object.entries(payload)) {
+					formData.append(key, value);
+				}
+				return formData;
+			};
+
+			const { res, result } = await postSetupForm(makeFormData);
+			if (res.ok) {
 				showStatus('Configuration saved! Taking you to create your admin passkey...', 0);
 				adminPasskeyUrl = result.passkeyUrl || '';
 				const targetUrl = result.passkeyUrl || result.verifyUrl || '/svelteframe/portal';
+				try {
+					sessionStorage.setItem(
+						'svelteframe-setup-target',
+						JSON.stringify({ target: targetUrl, ts: Date.now() })
+					);
+				} catch (_) {
+					/* reconnect wait below still navigates if no reload intervenes */
+				}
+				// The .env write is deferred server-side, then Vite
+				// restarts. Settle so the restart has actually begun,
+				// then poll the ping endpoint until the server is back
+				// (many retries, not one) before navigating.
 				await new Promise((r) => setTimeout(r, 3000));
-				// Wait for server restart
-				status = 'Waiting for server restart...';
-				const ready = await waitForServer(targetUrl);
+				showStatus('Waiting for server restart...', 0);
+				const ready = await waitForServer();
 				if (ready) {
-					status = 'Reloading site...';
+					showStatus('Reloading site...', 0);
+					try {
+						sessionStorage.removeItem('svelteframe-setup-target');
+					} catch (_) {}
 					window.location.href = targetUrl;
 				} else {
-					status = `Server restart timed out. <a href="${targetUrl}">Click here to continue</a>`;
+					showStatus(
+						`Server restart timed out. Open ${targetUrl} to continue.`,
+						0
+					);
 				}
 			} else {
-				status = result.message || 'Failed to save configuration.';
+				showStatus(result.message || 'Failed to save configuration.', 0);
 			}
 		} catch (e) {
-			status = 'Error connecting to server. It may be restarting.';
+			console.error('[Setup UI] Save failed:', e);
+			showStatus('Error connecting to server. It may be restarting.', 0);
 		} finally {
 			isLoading = false;
 		}
@@ -479,22 +554,25 @@
 
 	async function runIntegrationPreview() {
 		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'integrate');
-		formData.append('targetPath', targetPath);
+		const makeFormData = () => {
+			const formData = new FormData();
+			formData.append('action', 'integrate');
+			formData.append('targetPath', targetPath);
+			return formData;
+		};
 
 		try {
-			const { res, result } = await postSetupForm(formData);
-						if (res.ok) {
+			const { res, result } = await postSetupForm(makeFormData);
+			if (res.ok) {
 				mergeResults = result.results;
 				otherRoutes = result.otherRoutes || [];
 				showPreview = true;
-				status = 'Merge preview generated.';
+				showStatus('Merge preview generated.', 0);
 			} else {
-				status = result.message || 'Failed to generate preview.';
+				showStatus(result.message || 'Failed to generate preview.', 0);
 			}
 		} catch (e) {
-			status = 'Error connecting to server.';
+			showStatus('Error connecting to server.', 0);
 		} finally {
 			isLoading = false;
 		}
@@ -511,16 +589,19 @@
 		}
 
 		isLoading = true;
-		const formData = new FormData();
-		formData.append('action', 'apply-integration');
-		formData.append('targetPath', targetPath);
-		formData.append('approvedFiles', JSON.stringify(mergeResults));
-		formData.append('cleanInstall', cleanInstall.toString());
+		const makeFormData = () => {
+			const formData = new FormData();
+			formData.append('action', 'apply-integration');
+			formData.append('targetPath', targetPath);
+			formData.append('approvedFiles', JSON.stringify(mergeResults));
+			formData.append('cleanInstall', cleanInstall.toString());
+			return formData;
+		};
 
 		try {
-			const { res, result } = await postSetupForm(formData);
-						if (res.ok) {
-				status = 'Integration applied. Waiting for server...';
+			const { res, result } = await postSetupForm(makeFormData);
+			if (res.ok) {
+				showStatus('Integration applied. Waiting for server...', 0);
 				// Integration writes trigger a dev-server restart, but the
 				// restart starts a beat after the writes. Settle first
 				// (the same trick handleSave uses after save), then wait
@@ -528,13 +609,14 @@
 				// would succeed against the not-yet-restarted server and
 				// the save POST would land mid-restart.
 				await new Promise((r) => setTimeout(r, 2500));
-				await waitForServer('/svelteframe/setup');
+				await waitForServer();
 				await handleSave(); // Ensure configuration is saved and flag file created
 			} else {
-				status = result.message || 'Failed to apply integration.';
+				showStatus(result.message || 'Failed to apply integration.', 0);
 			}
 		} catch (e) {
-			status = 'Error connecting to server.';
+			console.error('[Setup UI] Apply failed:', e);
+			showStatus('Error connecting to server.', 0);
 		} finally {
 			isLoading = false;
 		}
@@ -848,7 +930,7 @@
 					</div>
 				{:else}
 					<div class="form-grid">
-						{#each current.fields as field}
+						{#each current.fields as field (field.key)}
 							<div class="field-group">
 								<div class="label-row">
 									<label for={field.key} title={field.key}>{field.label}</label>

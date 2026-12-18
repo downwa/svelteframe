@@ -123,6 +123,14 @@ async function sendTestEmail(vars: Record<string, string>): Promise<{ ok: boolea
   }
 }
 
+// Lightweight liveness ping for the wizard's restart wait. The client
+// polls this (a tiny JSON body it fully drains) instead of HEAD-ing the
+// setup page, whose 40+ KB HTML response Chromium aborts mid-body
+// (ERR_ABORTED), which made restart waits look like connection failures.
+export const GET: RequestHandler = async () => {
+  return json({ ok: true });
+};
+
 export const POST: RequestHandler = async ({ request, cookies, url }) => {
   console.log('[Setup API] Received POST request');
   const data = await request.formData();
