@@ -250,7 +250,7 @@
 		{#if backupFiles.length > 0}
 			<button class="menu-item" on:click={() => handleLiveAction('undo-last')}>Undo last edit</button>
 		{/if}
-		{#if contextIsLive}
+		{#if contextIsLive || backupFiles.length > 0}
 			<button class="menu-item" on:click={() => handleLiveAction('revert-compiled')}
 				>Revert to compiled version</button
 			>

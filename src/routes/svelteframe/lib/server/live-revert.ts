@@ -5,13 +5,8 @@
 // again); anything else updates the entry hash/timestamp.
 import { promises as fs } from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
-import crypto from 'crypto';
-import { recordModifiedFile, removeRegistryEntry } from './live-registry';
+import { recordModifiedFile, removeRegistryEntry, compiledBaseline, contentHash } from './live-registry';
 import { scheduleGitSync } from './live-git';
-
-const execFileAsync = promisify(execFile);
 
 export function backupsDirFor(sourcePath: string): string {
 	return path.join(path.dirname(path.resolve(sourcePath)), 'backups');
@@ -30,7 +25,7 @@ export async function listBackups(sourcePath: string): Promise<string[]> {
 	}
 }
 
-async function backupCurrent(sourcePath: string): Promise<string | null> {
+async function backupCurrent(sourcePath: string, prefix = 'backup'): Promise<string | null> {
 	const fullPath = path.resolve(sourcePath);
 	try {
 		await fs.access(fullPath);
@@ -46,21 +41,9 @@ async function backupCurrent(sourcePath: string): Promise<string | null> {
 		now.toTimeString().slice(0, 8).replace(/:/g, '-') +
 		'_' +
 		String(now.getMilliseconds()).padStart(3, '0');
-	const name = `backup-${timestamp}_${path.basename(sourcePath)}`;
+	const name = `${prefix}-${timestamp}_${path.basename(sourcePath)}`;
 	await fs.copyFile(fullPath, path.join(dir, name));
 	return name;
-}
-
-async function compiledContent(sourcePath: string): Promise<string | null> {
-	try {
-		const { stdout } = await execFileAsync('git', ['show', `HEAD:${sourcePath}`], {
-			cwd: process.cwd(),
-			maxBuffer: 10 * 1024 * 1024
-		});
-		return stdout;
-	} catch {
-		return null;
-	}
 }
 
 export interface RevertResult {
@@ -78,8 +61,8 @@ async function syncRegistry(
 	restoredFrom: string,
 	backedUpCurrentAs: string | null
 ): Promise<RevertResult> {
-	const compiled = await compiledContent(sourcePath);
-	const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+	const compiled = await compiledBaseline(sourcePath);
+	const hash = contentHash;
 	const matchesCompiled = compiled !== null && hash(compiled) === hash(content);
 	let registryRemoved = false;
 	if (matchesCompiled) {
@@ -117,19 +100,35 @@ export async function undoLastEdit(
 ): Promise<RevertResult> {
 	const backups = await listBackups(sourcePath);
 	if (!backups.length) throw new Error('No backups exist for this file.');
-	return restoreBackup(sourcePath, backups[0], userId);
+	// Step back through history: pick the newest backup that actually
+	// differs from the current content. The safety copy of the current
+	// version uses a redo- prefix so it does not become the next undo
+	// target (which would toggle instead of stepping back).
+	let current = '';
+	try {
+		current = await fs.readFile(path.resolve(sourcePath), 'utf-8');
+	} catch { /* file may not exist */ }
+	for (const backup of backups) {
+		const content = await fs.readFile(path.join(backupsDirFor(sourcePath), backup), 'utf-8');
+		if (contentHash(content) !== contentHash(current)) {
+			const backedUpCurrentAs = await backupCurrent(sourcePath, 'redo');
+			await fs.writeFile(path.resolve(sourcePath), content, 'utf-8');
+			return syncRegistry(sourcePath, content, userId, backup, backedUpCurrentAs);
+		}
+	}
+	throw new Error('No earlier version differs from the current file.');
 }
 
 export async function revertToCompiled(
 	sourcePath: string,
 	userId: string | null
 ): Promise<RevertResult> {
-	const compiled = await compiledContent(sourcePath);
+	const compiled = await compiledBaseline(sourcePath);
 	if (compiled === null) {
 		// No git history: oldest backup is the closest to the original.
 		const backups = await listBackups(sourcePath);
 		if (!backups.length) {
-			throw new Error('No compiled version available (no git history and no backups).');
+			throw new Error('No compiled version available (no baseline, git history, or backups).');
 		}
 		const result = await restoreBackup(sourcePath, backups[backups.length - 1], userId);
 		// Last backup reverted: clear the registry entry as requested.
@@ -139,5 +138,5 @@ export async function revertToCompiled(
 	}
 	const backedUpCurrentAs = await backupCurrent(sourcePath);
 	await fs.writeFile(path.resolve(sourcePath), compiled, 'utf-8');
-	return syncRegistry(sourcePath, compiled, userId, 'compiled version (git HEAD)', backedUpCurrentAs);
+	return syncRegistry(sourcePath, compiled, userId, 'compiled version (baseline)', backedUpCurrentAs);
 }

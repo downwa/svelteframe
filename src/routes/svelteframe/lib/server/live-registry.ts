@@ -16,6 +16,10 @@ import { promises as fs, existsSync } from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { scheduleGitSync } from './live-git';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 import { patternMatches, setLiveManifest } from '../live-manifest';
 
 export interface LiveEntry {
@@ -26,6 +30,8 @@ export interface LiveEntry {
 	modifiedAt: string;
 	modifiedBy: string | null;
 	needsRebuild: boolean;
+	/** Hash of the compiled (pre-live-edit) version, captured on first edit. */
+	baselineHash?: string;
 }
 
 const REGISTRY_PATH = path.resolve('data/modified-routes.json');
@@ -100,6 +106,7 @@ export async function recordModifiedFile(
 	} catch {
 		return null;
 	}
+	const existing = (await readRegistry())[normalized];
 	const kind = classify(normalized);
 	const entry: LiveEntry = {
 		sourcePath: normalized,
@@ -108,7 +115,8 @@ export async function recordModifiedFile(
 		hash: crypto.createHash('sha256').update(content).digest('hex').slice(0, 16),
 		modifiedAt: new Date().toISOString(),
 		modifiedBy,
-		needsRebuild: kind === 'server'
+		needsRebuild: kind === 'server',
+		baselineHash: existing?.baselineHash ?? (await captureBaseline(normalized, content))
 	};
 	await withRegistryLock(async () => {
 		const registry = await readRegistry();
@@ -124,6 +132,95 @@ export async function recordModifiedFile(
 		);
 	}
 	return entry;
+}
+
+// --- Compiled baseline -------------------------------------------------
+// "Revert to compiled" must restore the version that was built, not
+// git HEAD: with SVELTEFRAME_LIVE_GIT_PUSH=1 the live edits themselves
+// are committed, so HEAD quickly becomes the edited version. On the
+// first edit of a file we snapshot the pre-edit (HEAD) content into
+// data/live-baselines/; revert restores that snapshot, and the revert
+// is itself committed/pushed so src/ and the repo return to baseline.
+
+function baselinePath(sourcePath: string): string {
+	const key = crypto.createHash('sha256').update(sourcePath).digest('hex').slice(0, 24);
+	return path.resolve('data/live-baselines', `${key}.baseline`);
+}
+
+export function contentHash(content: string): string {
+	return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+async function gitShow(rev: string, sourcePath: string): Promise<string | null> {
+	try {
+		const { stdout } = await execFileAsync('git', ['show', `${rev}:${sourcePath}`], {
+			cwd: process.cwd(),
+			maxBuffer: 10 * 1024 * 1024
+		});
+		return stdout;
+	} catch {
+		return null;
+	}
+}
+
+/** Version before the first auto-committed live edit, if any. */
+async function preLiveEditContent(sourcePath: string): Promise<string | null> {
+	try {
+		const { stdout } = await execFileAsync(
+			'git',
+			['log', '--format=%H', '--grep=^Live edit:', '--', sourcePath],
+			{ cwd: process.cwd() }
+		);
+		const commits = stdout.trim().split('\n').filter(Boolean);
+		if (!commits.length) return null;
+		return gitShow(`${commits[commits.length - 1]}^`, sourcePath);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The compiled baseline for a file: captured snapshot if present, else
+ * the version before the first live-edit commit, else git HEAD.
+ */
+export async function compiledBaseline(sourcePath: string): Promise<string | null> {
+	try {
+		return await fs.readFile(baselinePath(sourcePath), 'utf-8');
+	} catch { /* no snapshot yet */ }
+	return (await preLiveEditContent(sourcePath)) ?? (await gitShow('HEAD', sourcePath));
+}
+
+/** Snapshot the baseline on first edit; returns its hash if captured. */
+async function captureBaseline(
+	sourcePath: string,
+	currentContent: string
+): Promise<string | undefined> {
+	// Keep an existing snapshot unless the build is newer than it
+	// (a redeploy makes HEAD the new compiled baseline).
+	try {
+		const file = baselinePath(sourcePath);
+		const [snap, build] = await Promise.all([
+			fs.stat(file),
+			fs.stat(path.resolve('build')).catch(() => null)
+		]);
+		if (!build || build.mtimeMs <= snap.mtimeMs) {
+			const existing = await fs.readFile(file, 'utf-8');
+			return contentHash(existing).slice(0, 16);
+		}
+	} catch { /* no snapshot yet */ }
+	const baseline =
+		(await gitShow('HEAD', sourcePath)) ?? (await preLiveEditContent(sourcePath));
+	const candidate =
+		baseline !== null && contentHash(baseline) !== contentHash(currentContent)
+			? baseline
+			: await preLiveEditContent(sourcePath);
+	if (candidate === null || contentHash(candidate) === contentHash(currentContent)) {
+		return undefined;
+	}
+	const file = baselinePath(sourcePath);
+	await fs.mkdir(path.dirname(file), { recursive: true });
+	await fs.writeFile(file, candidate, 'utf-8');
+	return contentHash(candidate).slice(0, 16);
 }
 
 export async function removeRegistryEntry(sourcePath: string): Promise<boolean> {
